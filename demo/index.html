@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>QR code scanner for the web | qr-camera-scanner</title>
+    <meta name="description" content="Try a fast QR code and barcode scanner in your browser. Free, open-source JavaScript library that keeps the page smooth on any phone.">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="canonical" href="https://daviddawe.github.io/qr-camera-scanner/">
+    <meta name="theme-color" content="#1e3a8a">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="qr-camera-scanner">
+    <meta property="og:title" content="qr-camera-scanner: a smooth QR code scanner for the web">
+    <meta property="og:description" content="Scan QR codes and barcodes with the camera, without making the page slow or jumpy. Free and open source.">
+    <meta property="og:url" content="https://daviddawe.github.io/qr-camera-scanner/">
+    <meta property="og:image" content="https://daviddawe.github.io/qr-camera-scanner/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="qr-camera-scanner: smooth QR code scanning in the browser">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "qr-camera-scanner",
+        "description": "Fast QR code and barcode scanner for the browser camera that keeps the page smooth. Decodes in a Web Worker using BarcodeDetector or ZXing WebAssembly.",
+        "url": "https://daviddawe.github.io/qr-camera-scanner/",
+        "codeRepository": "https://github.com/daviddawe/qr-camera-scanner",
+        "programmingLanguage": "JavaScript",
+        "runtimePlatform": "Web browser",
+        "license": "https://opensource.org/licenses/MIT",
+        "author": { "@type": "Person", "name": "daviddawe" },
+        "keywords": "QR code scanner, barcode scanner, JavaScript, camera, React, Vue, ZXing, BarcodeDetector"
+    }
+    </script>
+
+    <link rel="stylesheet" href="./demo.css">
+</head>
+<body>
+    <main>
+        <header>
+            <h1>QR code scanner for the web</h1>
+            <p>Point your camera at a QR code. It is read automatically, and the page stays smooth while it scans.</p>
+            <p class="hint">Works on phones and on computers with a webcam. Your browser will ask to use the camera; nothing leaves your device.</p>
+        </header>
+
+        <!-- Hidden until the inline script at the end shows it: when the page
+             was opened in a way that cannot run the scanner (straight from the
+             disk, a file:// address) or the demo did not start. demo.js
+             removes it. -->
+        <p id="needs-server" class="notice" role="alert" hidden>
+            This page cannot run like this. If you opened the file from your disk, run
+            <code>npm install</code> and then <code>npm run demo</code> in the project folder
+            and open the address it prints, or use the
+            <a href="https://daviddawe.github.io/qr-camera-scanner/">online demo</a>.
+        </p>
+
+        <section class="viewer" aria-label="Camera view">
+            <video id="video" playsinline muted aria-label="Camera picture"></video>
+            <div id="frame" class="frame" aria-hidden="true"></div>
+            <div aria-live="polite"><!-- stays in the page, so showing the hint is announced -->
+                <p id="dark" class="dark" hidden>Too dark to read. <button type="button" id="darkTorch">Turn on the flashlight</button></p>
+            </div>
+            <div id="placeholder" class="placeholder">
+                <button type="button" id="start" class="primary" disabled>Start camera</button>
+                <p id="error" class="error" role="alert" hidden></p>
+            </div>
+        </section>
+
+        <section class="controls" aria-label="Camera controls">
+            <button type="button" id="switch" disabled>Switch camera</button>
+            <button type="button" id="torch" disabled aria-pressed="false">Flashlight</button>
+            <span class="zoom-group" role="group" aria-label="Zoom">
+                <button type="button" id="zoomOut" disabled aria-label="Zoom out">−</button>
+                <span id="zoomLevel" class="zoom" aria-live="polite">1.0×</span>
+                <button type="button" id="zoomIn" disabled aria-label="Zoom in">+</button>
+            </span>
+            <button type="button" id="stop" disabled>Stop</button>
+        </section>
+        <p id="status" class="status" role="status"></p>
+
+        <section>
+            <h2>Scanned codes</h2>
+            <ol id="results" class="results" aria-live="polite"><li class="empty">Nothing yet. A code is listed once while it stays in view.</li></ol>
+        </section>
+
+        <section>
+            <h2>How the scanner is doing</h2>
+            <dl id="stats" class="stats"></dl>
+            <h3>How smooth the page is</h3>
+            <dl id="page" class="stats"></dl>
+        </section>
+
+        <footer>
+            qr-camera-scanner · free and open source (MIT) · uses the browser's own barcode reader where there is one
+        </footer>
+    </main>
+    <script>
+        // A plain inline script, so it runs where the demo's module cannot:
+        // pages opened straight from the disk (file://) block modules. Shows
+        // the notice above when the demo did not start; demo.js removes it.
+        (function () {
+            function show() {
+                var notice = document.getElementById('needs-server');
+                if (notice) notice.hidden = false;
+            }
+            if (location.protocol === 'file:') show();
+            else setTimeout(show, 8000); // the demo's script failed to load or run
+        })();
+    </script>
+    <script type="module" src="./demo.js"></script>
+</body>
+</html>

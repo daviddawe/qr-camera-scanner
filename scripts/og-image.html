@@ -1,0 +1,73 @@
+<!doctype html>
+<!--
+  Source of demo/public/og-image.png (link previews and the GitHub social
+  preview). Render at 1200x630, e.g. open in Chrome with the window sized to
+  1200x630 and take a screenshot.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+    html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+    body {
+        display: flex;
+        align-items: center;
+        gap: 72px;
+        padding: 0 90px;
+        box-sizing: border-box;
+        background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+        color: #fff;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .frame {
+        position: relative;
+        flex: none;
+        width: 300px;
+        height: 300px;
+        border-radius: 28px;
+        background: rgba(255, 255, 255, 0.06);
+    }
+    .frame::before, .frame::after, .frame span::before, .frame span::after {
+        content: "";
+        position: absolute;
+        width: 64px;
+        height: 64px;
+        border: 10px solid #60a5fa;
+    }
+    .frame::before { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 28px; }
+    .frame::after { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 28px; }
+    .frame span::before { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 28px; }
+    .frame span::after { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 28px; }
+    .code {
+        position: absolute;
+        inset: 70px;
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 6px;
+    }
+    .code i { background: #fff; border-radius: 3px; }
+    .code i.o { background: transparent; }
+    h1 { margin: 0 0 18px; font-size: 64px; letter-spacing: -1px; }
+    p { margin: 0; font-size: 32px; line-height: 1.35; color: #cbd5e1; max-width: 640px; }
+    .tags { margin-top: 30px; font-size: 24px; color: #93c5fd; }
+</style>
+</head>
+<body>
+    <div class="frame"><span></span>
+        <div class="code">
+            <i></i><i></i><i></i><i class="o"></i><i></i><i class="o"></i><i></i>
+            <i></i><i class="o"></i><i></i><i></i><i class="o"></i><i></i><i></i>
+            <i></i><i></i><i></i><i class="o"></i><i></i><i></i><i class="o"></i>
+            <i class="o"></i><i></i><i class="o"></i><i></i><i class="o"></i><i></i><i></i>
+            <i></i><i class="o"></i><i></i><i></i><i></i><i class="o"></i><i></i>
+            <i></i><i></i><i class="o"></i><i class="o"></i><i></i><i></i><i class="o"></i>
+            <i></i><i class="o"></i><i></i><i></i><i class="o"></i><i></i><i></i>
+        </div>
+    </div>
+    <div>
+        <h1>qr-camera-scanner</h1>
+        <p>Scan QR codes and barcodes with the camera, without making the page slow.</p>
+        <div class="tags">Free &amp; open source · React · Vue · JavaScript</div>
+    </div>
+</body>
+</html>

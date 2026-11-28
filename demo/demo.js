@@ -1,0 +1,257 @@
+import QrCameraScanner, { cameraErrorKind } from '../src/index.js';
+
+/** A code held up is reported again only after this long out of view. */
+const REPEAT_QUIET_MS = 3000;
+/** Zoom change per button press. */
+const ZOOM_STEP = 0.5;
+/** How long the frame flashes on a read, and the vibration on a read. */
+const HIT_FLASH_MS = 400;
+const HIT_VIBRATE_MS = 60;
+/** Stats colouring: worse than these is shown as bad. */
+const SLOW_READ_MS = 250;
+const SMOOTH_FPS = 45;
+const VISIBLE_GAP_MS = 100;
+/** Scanned codes kept in the list. */
+const MAX_RESULTS = 50;
+
+const $ = (id) => document.getElementById(id);
+
+// The script runs, so the page was opened properly: hide the notice that
+// explains what to do when it was not, and allow starting (see index.html).
+$('needs-server').remove();
+$('start').disabled = false;
+const video = $('video');
+const frame = $('frame');
+const placeholder = $('placeholder');
+const errorText = $('error');
+const status = $('status');
+const results = $('results');
+const buttons = {
+    start: $('start'),
+    stop: $('stop'),
+    switch: $('switch'),
+    torch: $('torch'),
+    zoomIn: $('zoomIn'),
+    zoomOut: $('zoomOut'),
+};
+
+const ERRORS = {
+    permission: 'Camera blocked. Allow it in the browser’s site settings, then try again.',
+    'no-camera': 'No camera found on this device.',
+    'in-use': 'The camera is in use by another app. Close it and try again.',
+    unsupported: 'This camera cannot be used for scanning.',
+    insecure: 'The camera only works when the page is opened over a secure connection (https).',
+    unknown: 'The camera did not start.',
+};
+const CAMERA_GONE = 'The camera stopped. Check that it is connected and not used by another app, then try again.';
+const LOAD_FAILED = 'The scanner could not load. Check your connection and try again.';
+
+let scanner = null;
+let facing = 'environment';
+let zoom = 1;
+
+function addResult(text) {
+    const empty = results.querySelector('.empty');
+    if (empty) empty.remove();
+    const item = document.createElement('li');
+    const time = document.createElement('time');
+    time.textContent = new Date().toLocaleTimeString();
+    item.append(time, document.createTextNode(text));
+    results.prepend(item);
+    while (results.children.length > MAX_RESULTS) {
+        results.lastElementChild.remove();
+    }
+    frame.classList.add('hit');
+    setTimeout(() => frame.classList.remove('hit'), HIT_FLASH_MS);
+    if (navigator.vibrate) navigator.vibrate(HIT_VIBRATE_MS);
+}
+
+/** A short message under the controls, for problems while the camera runs. */
+function showStatus(text) {
+    status.textContent = text;
+}
+
+/** Camera off, with the reason on the camera area and Start ready to try again. */
+function stopWithError(text) {
+    stop();
+    errorText.textContent = text;
+    errorText.hidden = false;
+}
+
+function syncControls() {
+    const running = !!(scanner && scanner.track);
+    buttons.stop.disabled = !scanner; // also while starting, to cancel a start that hangs
+    buttons.switch.disabled = !running;
+    const torch = running && scanner.hasTorch();
+    buttons.torch.disabled = !torch;
+    buttons.torch.setAttribute('aria-pressed', String(torch && scanner.isTorchOn()));
+    const range = running ? scanner.zoomRange() : null;
+    buttons.zoomIn.disabled = !range;
+    buttons.zoomOut.disabled = !range;
+    $('zoomLevel').textContent = (range ? zoom : 1).toFixed(1) + '×';
+}
+
+async function start() {
+    errorText.hidden = true;
+    showStatus('Starting the camera…');
+    buttons.start.disabled = true;
+    zoom = 1;
+    const current = new QrCameraScanner(video, (result) => { addResult(result.data); }, {
+        camera: facing,
+        region: frame,
+        repeatQuietMs: REPEAT_QUIET_MS,
+        collectStats: true,
+        onDarkChange: (dark) => {
+            $('dark').hidden = !(dark && current.hasTorch() && !current.isTorchOn());
+        },
+        onError: (e) => {
+            console.warn(e);
+            if (scanner !== current) return;
+            if (e && e.name === 'NotReadableError') {
+                stopWithError(CAMERA_GONE); // the camera went away while scanning
+            } else if (!current.track) {
+                // The decoder failed for good (the scanner turned the camera off).
+                current.decoderReady().catch(() => stopWithError(LOAD_FAILED));
+            }
+        },
+    });
+    scanner = current;
+    syncControls();
+    try {
+        await current.start();
+        if (scanner !== current) return; // stopped meanwhile
+        placeholder.hidden = true;
+        showStatus('');
+        buttons.stop.focus();
+        current.decoderReady().catch(() => {
+            if (scanner === current) stopWithError(LOAD_FAILED);
+        });
+    } catch (e) {
+        if (scanner === current) stopWithError(ERRORS[cameraErrorKind(e)]);
+    }
+    syncControls();
+}
+
+function stop() {
+    const hadFocus = document.activeElement && document.activeElement.closest('.controls');
+    if (scanner) scanner.destroy();
+    scanner = null;
+    placeholder.hidden = false;
+    buttons.start.disabled = false;
+    $('dark').hidden = true;
+    showStatus('');
+    syncControls();
+    if (hadFocus) buttons.start.focus();
+}
+
+buttons.start.addEventListener('click', start);
+buttons.stop.addEventListener('click', stop);
+buttons.switch.addEventListener('click', async () => {
+    const next = facing === 'environment' ? 'user' : 'environment';
+    buttons.switch.disabled = true;
+    try {
+        await scanner.setCamera(next);
+        facing = next;
+        showStatus('');
+    } catch (e) {
+        if (!scanner || !scanner.track) {
+            stopWithError(ERRORS[cameraErrorKind(e)]); // no camera works any more
+            return;
+        }
+        showStatus('That camera could not be opened, so the previous one is back.');
+    }
+    syncControls();
+});
+buttons.torch.addEventListener('click', async () => {
+    try {
+        await scanner.toggleTorch();
+        $('dark').hidden = true;
+        showStatus('');
+    } catch (e) {
+        if (!scanner || !scanner.track) {
+            stopWithError(CAMERA_GONE);
+            return;
+        }
+        showStatus('The flashlight could not be switched.');
+    } finally {
+        syncControls();
+    }
+});
+$('darkTorch').addEventListener('click', () => buttons.torch.click());
+
+/** Zoom by `step`; the target is updated at once, so quick taps add up. */
+async function zoomBy(step) {
+    const range = scanner && scanner.zoomRange();
+    if (!range) return;
+    zoom = Math.min(Math.max(zoom + step, range.min), range.max);
+    syncControls();
+    const applied = await scanner.setZoom(zoom);
+    if (applied === null) {
+        showStatus('This camera did not accept the zoom.');
+    } else {
+        showStatus('');
+    }
+}
+buttons.zoomIn.addEventListener('click', () => zoomBy(ZOOM_STEP));
+buttons.zoomOut.addEventListener('click', () => zoomBy(-ZOOM_STEP));
+video.addEventListener('loadedmetadata', syncControls);
+
+// --- stats ------------------------------------------------------------------
+
+function row(list, name, value, mood) {
+    const dt = document.createElement('dt');
+    dt.textContent = name;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    if (mood) dd.className = mood;
+    list.append(dt, dd);
+}
+
+// Page smoothness, measured here (not part of the package): screen frames
+// and the longest gap between two, plus main-thread tasks over 50 ms.
+const page = { frames: 0, worstGap: 0, longTasks: 0, longest: 0, last: performance.now() };
+(function onFrame(now) {
+    page.frames++;
+    page.worstGap = Math.max(page.worstGap, now - page.last);
+    page.last = now;
+    requestAnimationFrame(onFrame);
+})(performance.now());
+if (window.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).includes('longtask')) {
+    new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+            page.longTasks++;
+            page.longest = Math.max(page.longest, entry.duration);
+        }
+    }).observe({ type: 'longtask' });
+}
+
+setInterval(() => {
+    const list = $('stats');
+    list.replaceChildren();
+    const s = scanner && scanner.stats();
+    if (!s) {
+        row(list, 'Camera', 'off');
+    } else {
+        const slow = s.readMs.max > SLOW_READ_MS;
+        const dark = s.luma != null && s.luma < scanner.options.darkThreshold;
+        row(list, 'Reads codes with', s.engine === 'native' ? 'the reader built into your browser' : s.engine === 'zxing' ? 'the reader included with this page' : 'getting ready…');
+        row(list, 'Scans per second', String(s.readsPerSecond));
+        row(list, 'Time per scan', `${s.readMs.avg} ms on average, ${s.readMs.max} ms at most${slow ? ' (slow)' : ''}`, slow ? 'bad' : 'good');
+        row(list, 'Picture size', `${s.picture.width}×${s.picture.height}${s.frameRate ? `, ${s.frameRate} pictures a second` : ''}`);
+        row(list, 'Camera', `${s.facingMode === 'user' ? 'front' : s.facingMode === 'environment' ? 'back' : 'unknown'}${s.torch ? ', flashlight on' : ''}${s.zoom ? `, zoom ${s.zoom}×` : ''}`);
+        row(list, 'Brightness', s.luma == null ? '-' : `${Math.round((s.luma / 255) * 100)}%${dark ? ' (too dark)' : ''}`, dark ? 'bad' : undefined);
+        row(list, 'Codes found', String(s.codes));
+    }
+
+    const p = $('page');
+    p.replaceChildren();
+    const choppy = page.frames < SMOOTH_FPS;
+    const stall = page.worstGap > VISIBLE_GAP_MS;
+    row(p, 'Screen refreshes', `${page.frames} a second${choppy ? ' (choppy)' : ' (smooth)'}`, choppy ? 'bad' : 'good');
+    row(p, 'Longest pause', `${Math.round(page.worstGap)} ms${stall ? ' (noticeable)' : ''}`, stall ? 'bad' : 'good');
+    row(p, 'Page freezes', page.longTasks ? `${page.longTasks}, longest ${Math.round(page.longest)} ms` : 'none', page.longTasks ? 'bad' : 'good');
+    page.frames = 0;
+    page.worstGap = 0;
+    page.longTasks = 0;
+    page.longest = 0;
+}, 1000);

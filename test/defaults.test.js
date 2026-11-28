@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DEFAULT_OPTIONS, resolveOptions } from '../src/defaults.js';
+
+test('defaults fill in what is not given', () => {
+    const options = resolveOptions({ camera: 'user' });
+    assert.equal(options.camera, 'user');
+    assert.equal(options.maxScansPerSecond, DEFAULT_OPTIONS.maxScansPerSecond);
+    assert.deepEqual(options.formats, ['qr_code']);
+});
+
+test('invalid numbers fall back to their default', () => {
+    const options = resolveOptions({ maxScansPerSecond: 0, repeatQuietMs: -5, darkThreshold: 300, statsWindowMs: 'x', centerRegionShare: 2 });
+    assert.equal(options.maxScansPerSecond, DEFAULT_OPTIONS.maxScansPerSecond);
+    assert.equal(options.repeatQuietMs, DEFAULT_OPTIONS.repeatQuietMs);
+    assert.equal(options.darkThreshold, DEFAULT_OPTIONS.darkThreshold);
+    assert.equal(options.statsWindowMs, DEFAULT_OPTIONS.statsWindowMs);
+    assert.equal(options.centerRegionShare, DEFAULT_OPTIONS.centerRegionShare);
+});
+
+test('the stats window is capped at a minute', () => {
+    assert.equal(resolveOptions({ statsWindowMs: 60_000 }).statsWindowMs, 60_000);
+    assert.equal(resolveOptions({ statsWindowMs: 86_400_000 }).statsWindowMs, DEFAULT_OPTIONS.statsWindowMs);
+});
+
+test('numeric strings are accepted', () => {
+    assert.equal(resolveOptions({ maxScansPerSecond: '5' }).maxScansPerSecond, 5);
+});
+
+test('formats: a copy, never the frozen default; empty falls back to QR', () => {
+    const custom = resolveOptions({ formats: ['qr_code', 'ean_13'] });
+    assert.deepEqual(custom.formats, ['qr_code', 'ean_13']);
+    assert.deepEqual(resolveOptions({ formats: [] }).formats, ['qr_code']);
+    assert.notEqual(resolveOptions().formats, DEFAULT_OPTIONS.formats);
+});
+
+test('the defaults object cannot be changed by accident', () => {
+    assert.ok(Object.isFrozen(DEFAULT_OPTIONS));
+});
