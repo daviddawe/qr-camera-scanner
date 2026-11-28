@@ -1,6 +1,6 @@
 {
   "name": "qr-camera-scanner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fast QR code and barcode scanner for the browser camera that keeps the page smooth on every phone. Decodes in a Web Worker (BarcodeDetector or ZXing WebAssembly), reads only inside your scan box, with torch, zoom, camera switching and TypeScript types. Works with React, Vue and plain JavaScript.",
   "author": "daviddawe",
   "license": "MIT",

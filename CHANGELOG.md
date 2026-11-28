@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (2026-11-28)
+
+- Published straight from GitHub: npm now shows that each version was built
+  from this repository's code. No changes to how the scanner works.
+
 ## 0.1.0 (2026-11-28)
 
 First release.
