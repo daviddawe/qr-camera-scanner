@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-11-28)
 
-First release (0.1.0).
+First release.
 
 - Scan QR codes and other barcodes with the camera, without making the page slow or jumpy.
 - Read only the codes inside a box you draw over the camera picture.
