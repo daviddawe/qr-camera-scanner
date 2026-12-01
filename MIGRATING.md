@@ -7,8 +7,8 @@ Two things work differently from most scanners:
 
 - **You keep your own `<video>` element** and draw your own box over it. The
   package has no built-in interface, so it fits any design.
-- **The heavy work runs in the background** (a Web Worker), which keeps the
-  page smooth on phones where other scanners stutter.
+- **The heavy work runs in the background** (a Web Worker), so reading codes
+  does not freeze the page. Most other scanners read on the page itself.
 
 Not included: scanning still images or uploaded files. For that, use the
 [barcode-detector](https://github.com/Sec-ant/barcode-detector) package

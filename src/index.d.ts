@@ -53,15 +53,18 @@ export interface QrCameraScannerOptions {
     height?: number;
     /** Extra getUserMedia video constraints (e.g. frameRate), merged over the scanner's own. */
     videoConstraints?: MediaTrackConstraints | null;
-    /** Share of the picture's shorter side read when no region applies (default 2/3). */
-    centerRegionShare?: number;
+    /**
+     * What is read when no region applies: null (default) the whole picture;
+     * a number (0.05 to 1) a middle square of that share of the shorter side.
+     */
+    centerRegionShare?: number | null;
     /**
      * What to read: an element drawn over the video (only the camera pixels
      * under it are read; the video's CSS object-fit is taken into account,
      * object-position is assumed centered), a function returning a region in
      * camera pixels (returning null reads nothing for that frame), or null
-     * for the middle of the picture (default; see centerRegionShare). An
-     * element with no size, or outside the picture, also gives the middle.
+     * for the default area (the whole picture; see centerRegionShare). An
+     * element with no size, or outside the picture, also gives the default area.
      */
     region?: HTMLElement | ((video: HTMLVideoElement) => Region | null) | null;
     /** Show the front camera mirrored (default true). */
@@ -95,6 +98,21 @@ export interface QrCameraScannerOptions {
     darkForMs?: number;
     /** How often the brightness is measured, at most (default 1000 ms). */
     darkCheckIntervalMs?: number;
+    /**
+     * Called when the camera delivers fewer than slowFps pictures a second (for
+     * slowForMs) and when it is back to speed. Some phones throttle the camera
+     * itself, for example under battery saver; a page cannot change that, but
+     * it can tell the user. Counted from the video's frame count; off without
+     * this callback (or collectStats), and in browsers without
+     * getVideoPlaybackQuality().
+     */
+    onSlowChange?: ((slow: boolean) => void) | null;
+    /** Pictures a second below which the camera counts as slow (default 8). */
+    slowFps?: number;
+    /** How long it must stay slow before onSlowChange(true) (default 4000 ms). */
+    slowForMs?: number;
+    /** How often the picture rate is sampled (default 1000 ms). */
+    slowCheckIntervalMs?: number;
     /** Keep read statistics for stats() (default false: nothing is counted, stats() is null). */
     collectStats?: boolean;
     /** The window stats() rates and read times are taken over (default 2000 ms). */
@@ -117,7 +135,10 @@ export interface ScannerStats {
     luma: number | null;
     engine: 'native' | 'zxing' | null;
     picture: { width: number; height: number };
+    /** The frame rate the camera reports it was set to. */
     frameRate: number | null;
+    /** Pictures a second the video actually received, last sample; null before the second one. */
+    cameraFps: number | null;
     facingMode: FacingMode | null;
     region: Region | null;
     torch: boolean;
@@ -154,6 +175,8 @@ export declare class QrCameraScanner {
     readonly engine: 'native' | 'zxing' | null;
     /** Whether the scan area is too dark to read (measured with onDarkChange or collectStats). */
     readonly isDark: boolean;
+    /** Whether the camera delivers too few pictures a second (measured with onSlowChange or collectStats). */
+    readonly isSlow: boolean;
 
     /** Read statistics; null unless collectStats is on. */
     stats(): ScannerStats | null;
@@ -241,6 +264,19 @@ export declare class DarkWatch {
     readonly dark: boolean;
     /** Feed a brightness reading; returns whether `dark` changed. */
     update(luma: number, now: number): boolean;
+    reset(): boolean;
+}
+
+export declare class SlowWatch {
+    constructor(minFps: number, forMs: number);
+    minFps: number;
+    forMs: number;
+    /** Pictures a second over the last step, or null before the second sample. */
+    readonly fps: number | null;
+    slowSince: number | null;
+    readonly slow: boolean;
+    /** Feed the video's running frame count; returns whether  changed. */
+    update(totalFrames: number, now: number): boolean;
     reset(): boolean;
 }
 

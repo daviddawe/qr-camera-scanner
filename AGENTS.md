@@ -9,7 +9,7 @@ agents alike. Read this before you edit anything.
 ## What this is
 
 `qr-camera-scanner`: a browser library that scans QR codes and other
-barcodes with the camera while keeping the page smooth. Decoding runs in a
+barcodes with the camera without freezing the page. Decoding runs in a
 Web Worker (the browser's `BarcodeDetector`, else ZXing-C++ WebAssembly).
 No UI, no framework, one runtime dependency (`barcode-detector`).
 
@@ -35,13 +35,14 @@ npm run demo:build               # demo into demo/dist
 | `src/decoder-client.js` | page side of the worker: start, requests, timeouts, failure |
 | `src/decode-worker.js` | the worker: native detector or ZXing, brightness |
 | `src/frame-grabber.js` | copying the scan area out of a frame |
-| `src/region.js`, `repeat.js`, `darkness.js`, `stats.js`, `errors.js`, `defaults.js` | small single-purpose modules |
+| `src/region.js`, `repeat.js`, `darkness.js`, `slowness.js`, `stats.js`, `errors.js`, `defaults.js` | small single-purpose modules |
 | `src/index.js` | public exports only |
 | `src/index.d.ts` | the public API (see "The public API") |
 | `test/*.test.js` | unit tests (`node:test`), with fakes for camera, video and worker; `scanner-proxy.test.js` checks the scanner through reactive Proxies |
 | `test/types/usage.ts` | compile check of `index.d.ts` |
 | `scripts/copy-wasm.mjs` | copies and verifies the ZXing `.wasm` |
 | `demo/` | the demo page (not published to npm) |
+| `bench/` | speed and reliability benchmark against other scanners (not published to npm; see `bench/README.md`) |
 | `llms.txt`, `MIGRATING.md` | full usage guide; switching from other scanners |
 | `.github/workflows/` | `ci.yml` (checks, demo on GitHub Pages), `publish.yml` (npm releases) |
 | `LICENSE`, `THIRD_PARTY_LICENSES` | MIT; licences of the bundled ZXing code |

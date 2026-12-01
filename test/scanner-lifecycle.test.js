@@ -579,6 +579,18 @@ test('the scan area is cropped and results come back in picture coordinates', as
     scanner.destroy();
 });
 
+test('with no region the whole picture is read; centerRegionShare reads a middle square', async () => {
+    const whole = new QrCameraScanner(fakeVideo(), () => {}, { workerFactory: fakeWorkerFactory().factory });
+    await whole.start();
+    assert.deepEqual(whole.scanRegion(), { x: 0, y: 0, width: 640, height: 480 });
+    whole.destroy();
+
+    const middle = new QrCameraScanner(fakeVideo(), () => {}, { workerFactory: fakeWorkerFactory().factory, centerRegionShare: 0.5 });
+    await middle.start();
+    assert.deepEqual(middle.scanRegion(), { x: 200, y: 120, width: 240, height: 240 });
+    middle.destroy();
+});
+
 test('no read while the video has no frame yet; reads are rate-limited', async () => {
     const video = fakeVideo();
     video.readyState = 1; // HAVE_METADATA: nothing to draw yet
@@ -605,5 +617,55 @@ test('the facing mode reported by the camera wins over the one asked for', async
     env.nextOpen = new FakeTrack('Camera', 'user'); // asked for the back camera, got the front one
     await scanner.start();
     assert.equal(scanner.facingMode, 'user');
+    scanner.destroy();
+});
+
+test('a camera delivering too few pictures is reported slow, back to speed, and reset on stop', async () => {
+    const video = fakeVideo();
+    let frames = 0;
+    video.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames });
+    const changes = [];
+    const scanner = new QrCameraScanner(video, () => {}, {
+        workerFactory: fakeWorkerFactory().factory,
+        slowFps: 8,
+        slowForMs: 0,
+        slowCheckIntervalMs: 100,
+        onSlowChange: (slow) => changes.push(slow),
+    });
+    await scanner.start();
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    await wait(250); // samples with no new frames: 0 a second
+    assert.deepEqual(changes, [true]);
+    assert.equal(scanner.isSlow, true);
+
+    frames += 1000; // far above 8 a second
+    await wait(150);
+    assert.deepEqual(changes, [true, false]);
+
+    await wait(250); // no new frames again
+
+    assert.equal(scanner.isSlow, true);
+    scanner.stop();
+    assert.equal(scanner.isSlow, false, 'no camera, not slow');
+    assert.deepEqual(changes, [true, false, true, false]);
+
+    const after = changes.length;
+    await wait(250);
+    assert.equal(changes.length, after, 'no sampling after stop');
+    scanner.destroy();
+});
+
+test('without onSlowChange or collectStats the picture rate is not sampled', async () => {
+    const video = fakeVideo();
+    let sampled = 0;
+    video.getVideoPlaybackQuality = () => {
+        sampled++;
+        return { totalVideoFrames: 0 };
+    };
+    const scanner = new QrCameraScanner(video, () => {}, { workerFactory: fakeWorkerFactory().factory, slowCheckIntervalMs: 100 });
+    await scanner.start();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(sampled, 0);
     scanner.destroy();
 });

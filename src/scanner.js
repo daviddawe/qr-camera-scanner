@@ -37,6 +37,7 @@ import { resolveOptions } from './defaults.js';
 import { FrameGrabber } from './frame-grabber.js';
 import { centerRegion, frameRegion } from './region.js';
 import { RepeatFilter } from './repeat.js';
+import { SlowWatch } from './slowness.js';
 import { ReadStats } from './stats.js';
 
 /**
@@ -117,6 +118,10 @@ export class QrCameraScanner {
     _dark;
     /** @type {ReadStats | null} */
     _stats;
+    /** @type {SlowWatch} */
+    _slow;
+    /** @type {ReturnType<typeof setInterval> | null} */
+    _slowTimer = null;
 
     _onVisibilityChange = () => {
         this._handleVisibilityChange();
@@ -157,6 +162,7 @@ export class QrCameraScanner {
         this._repeat = new RepeatFilter(this._options.repeatQuietMs);
         this._dark = new DarkWatch(this._options.darkThreshold, this._options.darkForMs);
         this._stats = this._options.collectStats ? new ReadStats(this._options.statsWindowMs) : null;
+        this._slow = new SlowWatch(this._options.slowFps, this._options.slowForMs);
 
         video.muted = true;
         video.playsInline = true;
@@ -213,6 +219,15 @@ export class QrCameraScanner {
     }
 
     /**
+     * Whether the camera delivers too few pictures a second (measured with
+     * onSlowChange or collectStats). Some phones throttle the camera itself,
+     * for example under battery saver; the page cannot change that, only say so.
+     */
+    get isSlow() {
+        return this._slow.slow;
+    }
+
+    /**
      * Read statistics, or null unless the collectStats option is on: reads
      * per second and read time (frame copy + decode) over the stats window,
      * totals, brightness, decoder, camera picture and scan area.
@@ -225,6 +240,7 @@ export class QrCameraScanner {
             engine: this.engine,
             picture: { width: this._video.videoWidth, height: this._video.videoHeight },
             frameRate: settings.frameRate ? Math.round(settings.frameRate) : null,
+            cameraFps: this._slow.fps === null ? null : Math.round(this._slow.fps),
             facingMode: this._facingMode,
             region: this._safeScanRegion(),
             torch: this.isTorchOn(),
@@ -439,9 +455,9 @@ export class QrCameraScanner {
 
     /**
      * The scan area in camera pixels: under the region element (through the
-     * video's object-fit), from the region function, or the middle of the
-     * picture (centerRegionShare). An element with no size, or outside the
-     * picture, also gives the middle.
+     * video's object-fit), from the region function, or else the default
+     * area: the whole picture, or with centerRegionShare a middle square. An
+     * element with no size, or outside the picture, also gives the default area.
      *
      * @returns {Region | null}
      */
@@ -459,7 +475,10 @@ export class QrCameraScanner {
             const mapped = frameRegion(picture, video.getBoundingClientRect(), region.getBoundingClientRect(), this._mirrored(), fit);
             if (mapped) return mapped;
         }
-        return centerRegion(picture.width, picture.height, this._options.centerRegionShare);
+        const share = this._options.centerRegionShare;
+        return share == null
+            ? { x: 0, y: 0, width: picture.width, height: picture.height }
+            : centerRegion(picture.width, picture.height, share);
     }
 
     /**
@@ -580,12 +599,14 @@ export class QrCameraScanner {
             throw error;
         }
         if (this._stream === stream) {
+            this._startSlowWatch();
             await this.applySettings();
         }
     }
 
     /** Stops the camera and empties the video. */
     _releaseStream() {
+        this._stopSlowWatch();
         const track = this.track;
         if (track && typeof track.removeEventListener === 'function') {
             track.removeEventListener('ended', this._onTrackEnded);
@@ -798,6 +819,42 @@ export class QrCameraScanner {
             this._report(error);
         }
         this._repeat.settle(result.data, accepted);
+    }
+
+    // --- internals: camera speed -------------------------------------------
+
+    /** Samples the video's frame count while a stream plays, if anyone asked for it. */
+    _startSlowWatch() {
+        this._stopSlowWatch();
+        const video = this._video;
+        const wanted = typeof this._options.onSlowChange === 'function' || this._stats !== null;
+        if (!wanted || typeof video.getVideoPlaybackQuality !== 'function') return;
+        const sample = () => {
+            const total = video.getVideoPlaybackQuality().totalVideoFrames;
+            this._setSlow(this._slow.update(total, performance.now()));
+        };
+        sample();
+        this._slowTimer = setInterval(sample, this._options.slowCheckIntervalMs);
+    }
+
+    _stopSlowWatch() {
+        if (this._slowTimer !== null) {
+            clearInterval(this._slowTimer);
+            this._slowTimer = null;
+        }
+        this._setSlow(this._slow.reset());
+    }
+
+    /**
+     * @param {boolean} changed
+     */
+    _setSlow(changed) {
+        if (!changed || typeof this._options.onSlowChange !== 'function') return;
+        try {
+            this._options.onSlowChange(this._slow.slow);
+        } catch (error) {
+            this._report(error);
+        }
     }
 
     /**

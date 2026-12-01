@@ -1,8 +1,8 @@
 # qr-camera-scanner
 
-> Browser library for scanning QR codes and other barcodes with the device camera. Decoding runs in a Web Worker and frames are handed to it without a blocking copy on the page, so the page stays smooth. Uses the browser's BarcodeDetector where it supports the requested formats, otherwise ZXing-C++ compiled to WebAssembly (bundled, served from the app's own origin, no CDN). No UI and no framework dependency: the app draws its own interface.
+> Browser library for scanning QR codes and other barcodes with the device camera. Decoding runs in a Web Worker and frames are handed to it without a blocking copy on the page, so scanning never freezes the page (the camera picture itself can still be slow on some phones; see `onSlowChange`). Uses the browser's BarcodeDetector where it supports the requested formats, otherwise ZXing-C++ compiled to WebAssembly (bundled, served from the app's own origin, no CDN). No UI and no framework dependency: the app draws its own interface.
 
-This file is for AI assistants (any model) helping a developer use the package, and for people who want the full reference in one place. It describes version 0.1.x. The type definitions in `src/index.d.ts` are the authoritative API; if this file and the types ever disagree, trust the types.
+This file is for AI assistants (any model) helping a developer use the package, and for people who want the full reference in one place. It describes version 0.2.x. The type definitions in `src/index.d.ts` are the authoritative API; if this file and the types ever disagree, trust the types.
 
 ## Requirements (check these first)
 
@@ -248,6 +248,15 @@ const scanner = new QrCameraScanner(video, onScan, {
 });
 ```
 
+Tell the user when the camera itself is slow. Some phones throttle the camera (strongly under battery saver), and no page can change that, but it can say so:
+
+```js
+const scanner = new QrCameraScanner(video, onScan, {
+  onSlowChange: (slow) => { slowHint.hidden = !slow; },
+  // slowHint: "The camera is slow. If battery saver is on, turn it off while scanning."
+});
+```
+
 Read other barcode types:
 
 ```js
@@ -260,7 +269,8 @@ Find out why scanning is slow on a device:
 ```js
 const scanner = new QrCameraScanner(video, onScan, { collectStats: true });
 setInterval(() => console.log(scanner.stats()), 1000);
-// readsPerSecond, readMs.avg / readMs.max, engine, picture size, luma (brightness), ...
+// readsPerSecond, readMs.avg / readMs.max, engine, picture size,
+// cameraFps (pictures the video really receives), luma (brightness), ...
 ```
 
 Stop reading for a while but keep the camera picture: `scanner.pause()` and later `scanner.resume()`. Turn the camera off: `scanner.stop()` (start again with `start()`), or `scanner.destroy()` for good.
@@ -279,6 +289,7 @@ import {
   centerRegion,
   RepeatFilter,
   DarkWatch,
+  SlowWatch,
   ReadStats,
 } from 'qr-camera-scanner';
 ```
@@ -315,8 +326,8 @@ import QrCameraScanner, {
 |---|---|---|
 | `camera` | `'environment'` | `'environment'` (back), `'user'` (front), or a deviceId from `listCameras()` |
 | `formats` | `['qr_code']` | barcode formats, as BarcodeDetector names them: `'qr_code'`, `'ean_13'`, `'ean_8'`, `'upc_a'`, `'upc_e'`, `'code_128'`, `'code_39'`, `'code_93'`, `'codabar'`, `'itf'`, `'data_matrix'`, `'aztec'`, `'pdf417'`, ... The browser's detector is used only if it supports all of them. `result.format` uses the same names. |
-| `region` | `null` | an element drawn over the video (only codes inside it are read), a function `(video) => ({ x, y, width, height })` in camera pixels (returning `null` reads nothing for that frame), or `null` for the middle of the picture |
-| `centerRegionShare` | `2/3` | size of the middle area read when no region applies, as a share of the picture's shorter side |
+| `region` | `null` | an element drawn over the video (only codes inside it are read), a function `(video) => ({ x, y, width, height })` in camera pixels (returning `null` reads nothing for that frame), or `null` for the whole picture |
+| `centerRegionShare` | `null` | what is read when no region applies: `null` the whole picture; a number (0.05 to 1) a middle square of that share of the picture's shorter side |
 | `repeatQuietMs` | `0` | report the same code again only after it was out of view this long (ms); `0` reports every read |
 | `maxScansPerSecond` | `10` | upper limit on reads per second (0.1 to 120) |
 | `width`, `height` | `1280`, `720` | preferred camera picture size |
@@ -330,6 +341,10 @@ import QrCameraScanner, {
 | `darkThreshold` | `50` | brightness (0 to 255) below which it counts as dark |
 | `darkForMs` | `2000` | how long it must stay dark before `onDarkChange(true)` |
 | `darkCheckIntervalMs` | `1000` | how often brightness is measured |
+| `onSlowChange` | `null` | `(slow: boolean) => {}` when the camera delivers fewer than `slowFps` pictures a second, and when it is back to speed |
+| `slowFps` | `8` | pictures a second below which the camera counts as slow |
+| `slowForMs` | `4000` | how long it must stay slow before `onSlowChange(true)` |
+| `slowCheckIntervalMs` | `1000` | how often the picture rate is sampled (100 to 60000) |
 | `collectStats` | `false` | keep statistics for `stats()` |
 | `statsWindowMs` | `2000` | the time window `stats()` averages over (100 to 60000) |
 | `wasmUrl` | bundled file | where to load `zxing_reader.wasm` from; must be a file you serve, never user input |
@@ -353,14 +368,14 @@ Invalid numbers fall back to the default instead of throwing.
 | `setZoom(value)` | `Promise<number \| null>` | the camera's zoom now, or `null` without zoom or when refused |
 | `scanRegion()` | `{ x, y, width, height } \| null` | the area being read, in camera pixels |
 | `applySettings()` | `Promise<boolean>` | re-applies focus, zoom and torch (done automatically for every new stream) |
-| `stats()` | object or `null` | with `collectStats`: `readsPerSecond`, `readMs: { avg, max }`, `reads`, `codes`, `errors`, `luma`, `engine`, `picture: { width, height }`, `frameRate`, `facingMode`, `region`, `torch`, `zoom` |
+| `stats()` | object or `null` | with `collectStats`: `readsPerSecond`, `readMs: { avg, max }`, `reads`, `codes`, `errors`, `luma`, `engine`, `picture: { width, height }`, `frameRate` (what the camera reports), `cameraFps` (pictures the video really received), `facingMode`, `region`, `torch`, `zoom` |
 | `forgetLastCode()` | `void` | the last code is reported again on its next read |
 | `restartQuiet()` | `void` | the `repeatQuietMs` wait starts over now |
 | `QrCameraScanner.listCameras()` | `Promise<Array<{ id, label }>>` | static; call after `start()` |
 
 ### Properties (read-only)
 
-`video`, `options` (with defaults filled in), `track` (the live `MediaStreamTrack` or `null`), `facingMode` (`'user'`, `'environment'` or `null`), `engine` (`'native'`, `'zxing'` or `null`), `isDark`.
+`video`, `options` (with defaults filled in), `track` (the live `MediaStreamTrack` or `null`), `facingMode` (`'user'`, `'environment'` or `null`), `engine` (`'native'`, `'zxing'` or `null`), `isDark`, `isSlow`.
 
 ### `cameraErrorKind(error)`
 
@@ -380,7 +395,8 @@ Returns `'permission'` (blocked by the user or browser), `'no-camera'`, `'in-use
 | camera stays on after leaving the page or component | `destroy()` was not called on unmount |
 | camera names are empty or generic | call `listCameras()` after `start()` |
 | torch or zoom buttons do nothing | check `hasTorch()` / `zoomRange()`; many cameras (most front cameras, desktop webcams) have neither, and browser support varies |
-| scanning feels slow on one device | turn on `collectStats` and look at `readMs`, `readsPerSecond` and `picture`; lower `width`/`height` or `maxScansPerSecond` |
+| scanning feels slow on one device | turn on `collectStats` and look at `readMs`, `readsPerSecond`, `cameraFps` and `picture`; lower `width`/`height` or `maxScansPerSecond` |
+| the camera picture stutters although `readMs` is low and the page has no long tasks | the camera itself delivers few pictures (`cameraFps` low): some phones throttle it, strongly under battery saver. No page can change that; use `onSlowChange` to tell the user |
 
 ## Links
 

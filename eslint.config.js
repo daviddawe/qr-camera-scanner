@@ -2,10 +2,10 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-    { ignores: ['node_modules/', 'demo/dist/'] },
+    { ignores: ['node_modules/', 'demo/dist/', 'bench/node_modules/', 'bench/dist/', 'bench/videos/'] },
     js.configs.recommended,
     {
-        files: ['src/**/*.js', 'demo/**/*.js'],
+        files: ['src/**/*.js', 'demo/**/*.js', 'bench/pages/**/*.js'],
         languageOptions: {
             ecmaVersion: 2022,
             sourceType: 'module',
@@ -17,7 +17,7 @@ export default [
         languageOptions: { globals: { ...globals.worker } },
     },
     {
-        files: ['test/**/*.js', 'scripts/**/*.mjs', '*.config.js', 'demo/vite.config.js'],
+        files: ['test/**/*.js', 'scripts/**/*.mjs', '*.config.js', 'demo/vite.config.js', 'bench/*.mjs', 'bench/vite.config.js'],
         languageOptions: {
             ecmaVersion: 2022,
             sourceType: 'module',

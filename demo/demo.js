@@ -16,6 +16,31 @@ const MAX_RESULTS = 50;
 
 const $ = (id) => document.getElementById(id);
 
+/**
+ * Test settings from the address, for finding out why a phone lags:
+ *   ?scan=off       camera only, no frames are read (is the camera itself slow?)
+ *   ?scans=3        reads per second (default 10)
+ *   ?size=640x480   camera picture size asked for (default 1280x720)
+ * They combine, e.g. ?scans=3&size=640x480, and are named under the controls.
+ */
+const params = new URLSearchParams(window.location.search);
+const TEST = {
+    scanOff: params.get('scan') === 'off',
+    scans: Number(params.get('scans')) || null,
+    size: /^(\d{2,4})x(\d{2,4})$/.exec(params.get('size') || ''),
+};
+const testOptions = {};
+if (TEST.scans) testOptions.maxScansPerSecond = TEST.scans;
+if (TEST.size) {
+    testOptions.width = Number(TEST.size[1]);
+    testOptions.height = Number(TEST.size[2]);
+}
+const testLabel = [
+    TEST.scanOff && 'camera only, not scanning',
+    TEST.scans && `${TEST.scans} scans a second`,
+    TEST.size && `asked for ${TEST.size[0]}`,
+].filter(Boolean).join(', ');
+
 // The script runs, so the page was opened properly: hide the notice that
 // explains what to do when it was not, and allow starting (see index.html).
 $('needs-server').remove();
@@ -44,7 +69,8 @@ const ERRORS = {
     unknown: 'The camera did not start.',
 };
 const CAMERA_GONE = 'The camera stopped. Check that it is connected and not used by another app, then try again.';
-const LOAD_FAILED = 'The scanner could not load. Check your connection and try again.';
+const CAMERA_SLOW = 'The camera is giving very few pictures. If battery saver is on, turn it off while scanning.';
+const LOAD_FAILED ='The scanner could not load. Check your connection and try again.';
 
 let scanner = null;
 let facing = 'environment';
@@ -68,7 +94,7 @@ function addResult(text) {
 
 /** A short message under the controls, for problems while the camera runs. */
 function showStatus(text) {
-    status.textContent = text;
+    status.textContent = text || (testLabel && `Test settings: ${testLabel}.`);
 }
 
 /** Camera off, with the reason on the camera area and Start ready to try again. */
@@ -101,6 +127,10 @@ async function start() {
         region: frame,
         repeatQuietMs: REPEAT_QUIET_MS,
         collectStats: true,
+        ...testOptions,
+        onSlowChange: (slow) => {
+            if (scanner === current) showStatus(slow ? CAMERA_SLOW : '');
+        },
         onDarkChange: (dark) => {
             $('dark').hidden = !(dark && current.hasTorch() && !current.isTorchOn());
         },
@@ -120,6 +150,7 @@ async function start() {
     try {
         await current.start();
         if (scanner !== current) return; // stopped meanwhile
+        if (TEST.scanOff) current.pause();
         placeholder.hidden = true;
         showStatus('');
         buttons.stop.focus();
@@ -237,7 +268,8 @@ setInterval(() => {
         row(list, 'Reads codes with', s.engine === 'native' ? 'the reader built into your browser' : s.engine === 'zxing' ? 'the reader included with this page' : 'getting ready…');
         row(list, 'Scans per second', String(s.readsPerSecond));
         row(list, 'Time per scan', `${s.readMs.avg} ms on average, ${s.readMs.max} ms at most${slow ? ' (slow)' : ''}`, slow ? 'bad' : 'good');
-        row(list, 'Picture size', `${s.picture.width}×${s.picture.height}${s.frameRate ? `, ${s.frameRate} pictures a second` : ''}`);
+        row(list, 'Picture size', `${s.picture.width}×${s.picture.height}${s.frameRate ? `, set to ${s.frameRate} pictures a second` : ''}`);
+        row(list, 'Pictures received', s.cameraFps === null ? '-' : `${s.cameraFps} a second${scanner.isSlow ? ' (camera slow)' : ''}`, scanner.isSlow ? 'bad' : undefined);
         row(list, 'Camera', `${s.facingMode === 'user' ? 'front' : s.facingMode === 'environment' ? 'back' : 'unknown'}${s.torch ? ', flashlight on' : ''}${s.zoom ? `, zoom ${s.zoom}×` : ''}`);
         row(list, 'Brightness', s.luma == null ? '-' : `${Math.round((s.luma / 255) * 100)}%${dark ? ' (too dark)' : ''}`, dark ? 'bad' : undefined);
         row(list, 'Codes found', String(s.codes));

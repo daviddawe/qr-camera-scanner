@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 (2026-12-01)
+
+- Without a drawn box, the whole camera picture is read, so codes near the
+  edge are found too. To read only the middle as before:
+  `centerRegionShare: 2 / 3`.
+- Tell when the camera itself is slow (`onSlowChange`), for example on phones
+  with battery saver on.
+- A comparison with other scanners, in `bench/`.
+
 ## 0.1.1 (2026-11-28)
 
 - Published straight from GitHub: npm now shows that each version was built

@@ -27,8 +27,11 @@ export const DEFAULT_OPTIONS = Object.freeze({
     videoConstraints: null,
     /** @type {HTMLElement | ((video: HTMLVideoElement) => Region | null) | null} */
     region: null,
-    /** Share of the picture's shorter side read when no region applies. */
-    centerRegionShare: 2 / 3,
+    /**
+     * @type {number | null} What is read when no region applies: null, the
+     * whole picture; a number, a middle square of that share of the shorter side.
+     */
+    centerRegionShare: null,
     mirrorFrontCamera: true,
     meterOnRegion: true,
     releaseWhenHidden: true,
@@ -48,6 +51,11 @@ export const DEFAULT_OPTIONS = Object.freeze({
     darkThreshold: 50,
     darkForMs: 2000,
     darkCheckIntervalMs: 1000,
+    /** @type {((slow: boolean) => void) | null} */
+    onSlowChange: null,
+    slowFps: 8,
+    slowForMs: 4000,
+    slowCheckIntervalMs: 1000,
     collectStats: false,
     statsWindowMs: 2000,
 });
@@ -87,11 +95,14 @@ export function resolveOptions(options = {}) {
         maxScansPerSecond: numberIn(merged.maxScansPerSecond, 0.1, 120, d.maxScansPerSecond),
         width: numberIn(merged.width, 1, 16384, d.width),
         height: numberIn(merged.height, 1, 16384, d.height),
-        centerRegionShare: numberIn(merged.centerRegionShare, 0.05, 1, d.centerRegionShare),
+        centerRegionShare: merged.centerRegionShare == null ? null : numberIn(merged.centerRegionShare, 0.05, 1, d.centerRegionShare),
         repeatQuietMs: numberIn(merged.repeatQuietMs, 0, Number.MAX_SAFE_INTEGER, d.repeatQuietMs),
         darkThreshold: numberIn(merged.darkThreshold, 0, 255, d.darkThreshold),
         darkForMs: numberIn(merged.darkForMs, 0, Number.MAX_SAFE_INTEGER, d.darkForMs),
         darkCheckIntervalMs: numberIn(merged.darkCheckIntervalMs, 50, Number.MAX_SAFE_INTEGER, d.darkCheckIntervalMs),
+        slowFps: numberIn(merged.slowFps, 0.1, 120, d.slowFps),
+        slowForMs: numberIn(merged.slowForMs, 0, Number.MAX_SAFE_INTEGER, d.slowForMs),
+        slowCheckIntervalMs: numberIn(merged.slowCheckIntervalMs, 100, 60_000, d.slowCheckIntervalMs),
         // Every read in the window is kept, so the window may be at most a
         // minute (a longer value falls back to the default, like any other).
         statsWindowMs: numberIn(merged.statsWindowMs, 100, 60_000, d.statsWindowMs),

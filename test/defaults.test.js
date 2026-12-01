@@ -18,6 +18,13 @@ test('invalid numbers fall back to their default', () => {
     assert.equal(options.centerRegionShare, DEFAULT_OPTIONS.centerRegionShare);
 });
 
+test('centerRegionShare: null (the whole picture) by default, a share when given', () => {
+    assert.equal(DEFAULT_OPTIONS.centerRegionShare, null);
+    assert.equal(resolveOptions().centerRegionShare, null);
+    assert.equal(resolveOptions({ centerRegionShare: 0.5 }).centerRegionShare, 0.5);
+    assert.equal(resolveOptions({ centerRegionShare: 0 }).centerRegionShare, null, 'out of range: the default');
+});
+
 test('the stats window is capped at a minute', () => {
     assert.equal(resolveOptions({ statsWindowMs: 60_000 }).statsWindowMs, 60_000);
     assert.equal(resolveOptions({ statsWindowMs: 86_400_000 }).statsWindowMs, DEFAULT_OPTIONS.statsWindowMs);
