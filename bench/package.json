@@ -1,0 +1,24 @@
+{
+  "name": "qr-camera-scanner-bench",
+  "private": true,
+  "type": "module",
+  "description": "Speed and reliability benchmark of qr-camera-scanner against popular web scanners. Not part of the npm package.",
+  "scripts": {
+    "videos": "node make-videos.mjs",
+    "build": "vite build",
+    "bench": "node run.mjs"
+  },
+  "dependencies": {
+    "@yudiel/react-qr-scanner": "2.6.0",
+    "@zxing/browser": "0.2.1",
+    "@zxing/library": "0.23.0",
+    "html5-qrcode": "2.3.8",
+    "qr-scanner": "1.4.2",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.0",
+    "vue": "3.5.46",
+    "vue-qrcode-reader": "5.7.3"
+  }
+}
