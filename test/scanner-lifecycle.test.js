@@ -127,7 +127,8 @@ function fakeWorkerFactory({ failInit = false } = {}) {
             state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
             state.decodes.push(() => {
                 state.inFlight--;
-                this.onmessage({ data: { id: message.id, result: state.result, luma: null, engine: 'zxing', acceptsBitmap: true } });
+                const results = state.results || (state.result ? [state.result] : []);
+                this.onmessage({ data: { id: message.id, results, luma: null, engine: 'zxing', acceptsBitmap: true } });
             });
         },
         terminate() {},
@@ -667,5 +668,23 @@ test('without onSlowChange or collectStats the picture rate is not sampled', asy
     await scanner.start();
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(sampled, 0);
+    scanner.destroy();
+});
+
+test('several codes in one frame: the camera scanner reports the first, one per read', async () => {
+    const video = fakeVideo();
+    const worker = fakeWorkerFactory();
+    worker.state.results = [
+        { data: 'first', format: 'qr_code', cornerPoints: [] },
+        { data: 'second', format: 'qr_code', cornerPoints: [] },
+    ];
+    const delivered = [];
+    const scanner = new QrCameraScanner(video, (result) => { delivered.push(result.data); }, { workerFactory: worker.factory });
+    await scanner.start();
+    video.frame();
+    await settle();
+    worker.release();
+    await settle();
+    assert.deepEqual(delivered, ['first']);
     scanner.destroy();
 });

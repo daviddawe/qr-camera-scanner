@@ -37,8 +37,10 @@ import { resolveOptions } from './defaults.js';
 import { FrameGrabber } from './frame-grabber.js';
 import { centerRegion, frameRegion } from './region.js';
 import { RepeatFilter } from './repeat.js';
+import { scanImage } from './scan-image.js';
 import { SlowWatch } from './slowness.js';
 import { ReadStats } from './stats.js';
+import { createDefaultWorker, DEFAULT_WASM_URL } from './worker-source.js';
 
 /**
  * @typedef {import('./region.js').Region} Region
@@ -49,14 +51,8 @@ import { ReadStats } from './stats.js';
  * @typedef {ReturnType<typeof resolveOptions>} ScannerOptions
  */
 
-const DEFAULT_WASM_URL = new URL('./zxing_reader.wasm', import.meta.url).href;
-
 /** HTMLMediaElement.HAVE_CURRENT_DATA: a frame can be drawn. */
 const HAVE_CURRENT_DATA = 2;
-
-function createDefaultWorker() {
-    return new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' });
-}
 
 /**
  * @param {unknown} value
@@ -184,6 +180,18 @@ export class QrCameraScanner {
         return (await devices.enumerateDevices())
             .filter((device) => device.kind === 'videoinput')
             .map((device) => ({ id: device.deviceId, label: device.label || '' }));
+    }
+
+    /**
+     * Reads every code in a still picture (a picked file, an <img>, a canvas,
+     * an ImageBitmap or ImageData), without a camera. See scan-image.js.
+     *
+     * @param {import('./scan-image.js').ScanImageSource} image
+     * @param {Partial<typeof import('./scan-image.js').SCAN_IMAGE_DEFAULTS>} [options]
+     * @returns {Promise<ScanResult[]>}
+     */
+    static scanImage(image, options) {
+        return scanImage(image, options);
     }
 
     // --- state -------------------------------------------------------------
@@ -785,15 +793,15 @@ export class QrCameraScanner {
         }
 
         if (this._stats) {
-            this._stats.record(performance.now() - startedAt, { found: !!(reply && reply.result), failed, luma: reply && reply.luma });
+            this._stats.record(performance.now() - startedAt, { found: !!(reply && reply.results.length), failed, luma: reply && reply.luma });
         }
         if (generation !== this._generation) return false; // stopped, paused or restarted meanwhile
 
         if (reply && reply.luma !== null) {
             this._setDark(this._dark.update(reply.luma, performance.now()));
         }
-        if (reply && reply.result) {
-            this._deliver(reply.result, region);
+        if (reply && reply.results.length) {
+            this._deliver(reply.results[0], region); // one code per read; scanImage() returns them all
         }
         return false;
     }

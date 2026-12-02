@@ -35,6 +35,8 @@ npm run demo:build               # demo into demo/dist
 | `src/decoder-client.js` | page side of the worker: start, requests, timeouts, failure |
 | `src/decode-worker.js` | the worker: native detector or ZXing, brightness |
 | `src/frame-grabber.js` | copying the scan area out of a frame |
+| `src/scan-image.js` | `ImageScanner` (one worker for many pictures) and `scanImage()` (one picture): every code in a still picture |
+| `src/worker-source.js` | where the worker and `.wasm` come from by default (shared by the scanner and `scanImage`) |
 | `src/region.js`, `repeat.js`, `darkness.js`, `slowness.js`, `stats.js`, `errors.js`, `defaults.js` | small single-purpose modules |
 | `src/index.js` | public exports only |
 | `src/index.d.ts` | the public API (see "The public API") |
@@ -154,9 +156,9 @@ which device and browser, and don't claim a fix.
 - **README.md stays short and free of jargon.** Details belong in `llms.txt`.
 - **CHANGELOG.md is for people:** one plain sentence per change, written
   for users of the package. Public option and method names are fine; file
-  paths and internal names are not. New entries go under `## Unreleased` at
-  the top (add the heading if it is missing); a release renames it to the
-  version.
+  paths and internal names are not. Changes are released together with
+  their commit, so new entries go straight under the coming version,
+  `## X.Y.Z (YYYY-MM-DD)`, at the top; no "Unreleased" section.
 - **llms.txt is the full reference.** Every claim must match the code; the
   types win if they ever disagree. Code examples must run as written.
 - **Never overclaim.** Write "tested with X" only after testing it; say
@@ -209,13 +211,13 @@ which device and browser, and don't claim a fix.
 
 ### Releasing
 
-1. Rename `## Unreleased` in `CHANGELOG.md` to `## X.Y.Z (YYYY-MM-DD)`
-   (for the first release, also drop its "First release (0.1.0)." line).
-2. Set `"version": "X.Y.Z"` in `package.json`.
-3. `npm run check` and `npm pack --dry-run`.
-4. Commit as `chore(release): X.Y.Z`, then publish a GitHub release tagged
-   `vX.Y.Z`. `publish.yml` checks the tag matches `package.json` and
-   publishes to npm once a reviewer approves the `npm` environment.
+1. In the same commit as the change: the `## X.Y.Z (YYYY-MM-DD)` entry in
+   `CHANGELOG.md`, `"version": "X.Y.Z"` in `package.json` (and
+   `package-lock.json`), and the version `llms.txt` says it describes.
+2. `npm run check` and `npm pack --dry-run`.
+3. After pushing, publish a GitHub release tagged `vX.Y.Z`. `publish.yml`
+   checks the tag matches `package.json` and publishes to npm once a
+   reviewer approves the `npm` environment.
 
 The very first version is published by hand (`npm login`, `npm publish`),
 because trusted publishing can only be set up for a package that exists.

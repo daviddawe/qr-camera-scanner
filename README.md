@@ -65,6 +65,12 @@ code from being reported again and again while it is held up.
   (see "Known limits" below)
 - Explain camera problems in your own words: `cameraErrorKind(error)` gives
   `'permission'`, `'no-camera'`, `'in-use'` and so on
+- Read a picture instead of the camera (a photo, a screenshot, an uploaded
+  file): `await QrCameraScanner.scanImage(file)` gives every code in it, no
+  camera needed. Big photos are scaled down to 2048 pixels first;
+  `{ maxSide: Infinity }` reads them at full size, which can be slow. Many
+  pictures in a row: `new ImageScanner()`, then `await images.scan(file)` for
+  each, and `images.close()` at the end.
 
 Every option and method, with examples, is in [`llms.txt`](llms.txt). It is
 written so an AI assistant can help you set the scanner up, and people can
@@ -79,23 +85,70 @@ far in Chrome on Android and on a computer; the others are not tested yet.
 
 ## Compared with other scanners
 
-Measured in desktop Chrome, each library set up as its own README shows,
-on the same ten generated camera videos (still, moving, small, tilted, blurry,
-dim, light-on-dark, damaged, off-centre, two codes):
+Each library set up as its own README shows, in desktop Chrome, on the same
+generated pictures. ✅ read · ❌ not read · ⚠️ a wrong code.
 
-| | codes read | first read | page blocked while scanning (slow CPU) |
-|---|---|---|---|
-| **qr-camera-scanner** | **100%** | 120-135 ms | **0 ms** |
-| vue-qrcode-reader | 100% | about 1.1 s | 505 ms |
-| @yudiel/react-qr-scanner | 90% | about 1.15 s | 3,286 ms |
-| @zxing/browser | 80% | 82-93 ms | 1,054 ms |
-| qr-scanner | 72% | 93-110 ms | 29 ms |
-| html5-qrcode | 70% | 72-81 ms | 2,146 ms |
+### With the camera
 
-"Page blocked" is per 10 seconds with the CPU slowed 6 times. Some libraries
-read the first code sooner than this one, which first starts its background
-worker. Measured on one desktop computer, no phone yet; your numbers will
-differ. To measure on your own machine, and for the limits of the test, see
+Ten camera videos, each run 9 times:
+
+| | this package | vue-qrcode-reader | react-qr-scanner | @zxing/browser | qr-scanner | html5-qrcode |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| still, moving, small, tilted, blurry, dim, damaged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| light code on dark | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| code near the edge | ✅ | ✅ | ❌ | ✅ | 2 of 9 | ❌ |
+| two codes side by side | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **first code read** | 120-135 ms | 1.1 s | 1.15 s | 82-93 ms | 93-110 ms | 72-81 ms |
+
+How long the page froze while scanning, per 10 seconds, on a slow CPU
+(6 times slower):
+
+| | |
+|---|---|
+| **this package** | **0 ms** |
+| qr-scanner | ▏ 29 ms |
+| vue-qrcode-reader | ███ 505 ms |
+| @zxing/browser | ██████ 1,054 ms |
+| html5-qrcode | █████████████ 2,146 ms |
+| react-qr-scanner | ████████████████████ 3,286 ms |
+
+### From a photo
+
+Fourteen phone-sized photos with 15 codes, through each library's own
+"scan a picture" call (numbered left to right, as in the picture):
+
+![The 14 test photos](bench/pictures/overview.png)
+
+| | this package | qr-scanner | html5-qrcode | @zxing/browser |
+|---|:-:|:-:|:-:|:-:|
+| 1 printed ticket, dim room, tilted | ✅ | ✅ | ❌ | ❌ |
+| 2 … slightly shaky hand | ✅ | ✅ | ❌ | ❌ |
+| 3 … shaky hand | ✅ | ❌ | ❌ | ❌ |
+| 4 … very shaky hand (too blurred for any) | ❌ | ⚠️ | ❌ | ❌ |
+| 5 … out of focus | ✅ | ✅ | ❌ | ❌ |
+| 6 … dark venue | ✅ | ❌ | ❌ | ❌ |
+| 7 … lamp glare over the code | ✅ | ❌ | ❌ | ❌ |
+| 8 … picture turned sideways | ✅ | ✅ | ❌ | ❌ |
+| 9 … picture upside down | ✅ | ✅ | ✅ | ❌ |
+| 10 small code far away | ✅ | ✅ | ✅ | ❌ |
+| 11 phone screen in dark mode | ✅ | ✅ | ❌ | ❌ |
+| 12 damaged code | ✅ | ✅ | ✅ | ✅ |
+| 13 two codes on one sheet | ✅ ✅ | ❌ | ✅ ❌ | ❌ |
+| 14 48-megapixel photo | ✅ | ✅ | ✅ | ✅ |
+| **codes read** | **14 of 15** | 9 of 15 | 5 of 15 | 2 of 15 |
+
+The reading itself comes from [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp),
+compiled to WebAssembly by [zxing-wasm](https://github.com/Sec-ant/zxing-wasm)
+and [barcode-detector](https://github.com/Sec-ant/barcode-detector); the older
+decoders behind the other libraries read fewer hard pictures. vue-qrcode-reader
+and react-qr-scanner use the same decoder, and in the camera test they read
+about as well (they were not in the photo test); the difference there is that
+this package never blocks the page.
+
+Measured on one desktop computer, no phone yet; your numbers will differ, and
+a borderline photo can go either way from run to run. Some libraries read the
+first camera code sooner than this one, which first starts its background
+worker. To measure on your own machine, and for the limits of the test, see
 [`bench/`](bench/README.md).
 
 ## Known limits

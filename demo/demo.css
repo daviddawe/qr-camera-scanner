@@ -133,6 +133,16 @@ button {
     color: var(--fg);
 }
 
+.picture {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.75rem;
+}
+
+.picture .hint { color: var(--muted); font-size: 0.9rem; }
+
 button:disabled { opacity: 0.45; }
 button[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

@@ -12,7 +12,8 @@
  *
  *   → { type: 'decode', image, measure }          image: ImageBitmap | ImageData
  *   ← { loading: true }                            optional: switching to ZXing, more time needed
- *   ← { result: { data, format, cornerPoints } | null, luma, engine, acceptsBitmap }
+ *   ← { results: [{ data, format, cornerPoints }, ...], luma, engine, acceptsBitmap }
+ *                                                  every code found, [] when none
  *
  *   ← { error, fatal }                             on failure; fatal: this worker cannot decode any more
  *
@@ -154,10 +155,11 @@ async function decode(image, id) {
             }
             codes = await detector.detect(image);
         }
-        const code = codes[0];
-        return code
-            ? { data: code.rawValue, format: code.format, cornerPoints: code.cornerPoints.map(({ x, y }) => ({ x, y })) }
-            : null;
+        return codes.map((code) => ({
+            data: code.rawValue,
+            format: code.format,
+            cornerPoints: code.cornerPoints.map(({ x, y }) => ({ x, y })),
+        }));
     } finally {
         if (image && typeof image.close === 'function') image.close();
     }
@@ -177,8 +179,8 @@ self.onmessage = async ({ data: message }) => {
             if (!image) throw new Error('decode request without an image');
             // Measured first: decoding closes the bitmap.
             const luma = message.measure ? meanLuma(image) : null;
-            const result = await decode(image, message.id);
-            self.postMessage({ id: message.id, result, luma, ...state() });
+            const results = await decode(image, message.id);
+            self.postMessage({ id: message.id, results, luma, ...state() });
         }
     } catch (error) {
         if (image && typeof image.close === 'function') image.close();

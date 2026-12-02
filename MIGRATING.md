@@ -10,10 +10,6 @@ Two things work differently from most scanners:
 - **The heavy work runs in the background** (a Web Worker), so reading codes
   does not freeze the page. Most other scanners read on the page itself.
 
-Not included: scanning still images or uploaded files. For that, use the
-[barcode-detector](https://github.com/Sec-ant/barcode-detector) package
-directly (this package is built on it).
-
 **One thing to watch:** what your scan callback returns matters here.
 Returning `false` means "not now, offer this code again later". Write the
 callback with braces, `(result) => { use(result.data); }`, so a helper that
@@ -60,7 +56,7 @@ await scanner.start();
 | `hasFlash()`, `isFlashOn()` | `hasTorch()`, `isTorchOn()` |
 | `toggleFlash()`, `turnFlashOn()`, `turnFlashOff()` | `toggleTorch()`, `setTorch(true)`, `setTorch(false)` |
 | `setInversionMode('both')` | no setting: the ZXing reader always tries light-on-dark codes; built-in browser readers usually do too |
-| `QrScanner.scanImage(file)` | not included (see above) |
+| `QrScanner.scanImage(file)` | `QrCameraScanner.scanImage(file)`: resolves to every code found (`[]` when none), not just the first. A URL string is not accepted: load it into an `<img>` (or `fetch` it as a Blob) and pass that |
 | `QrScanner.WORKER_PATH` | not needed: the worker is bundled by your build tool |
 | your own `visibilitychange` handler calling `stop()` / `start()` | remove it: the camera is turned off while the page is hidden and back on when shown (`releaseWhenHidden`) |
 
@@ -126,7 +122,7 @@ scanner.destroy();
 | `Html5Qrcode.getCameras()`, then `start(cameraId, ...)` | `start()` first (back camera), then `QrCameraScanner.listCameras()` and `setCamera(id)`: camera names are only known after the camera was allowed. Example in [`llms.txt`](llms.txt) ("Pick a camera by name"). |
 | torch through `applyVideoConstraints` | `hasTorch()`, `setTorch(on)` |
 | `Html5QrcodeScanner` (ready-made interface) | not included: build the few buttons you need with the methods above |
-| `scanFile()` | not included (see above) |
+| `scanFile(file)` | `QrCameraScanner.scanImage(file)`: resolves to every code found (`[]` when none) |
 
 ## After switching
 

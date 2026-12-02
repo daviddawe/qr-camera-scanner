@@ -81,6 +81,12 @@
         </section>
         <p id="status" class="status" role="status"></p>
 
+        <section class="picture" aria-label="Scan a picture">
+            <button type="button" id="pickPicture">Or scan a picture</button>
+            <input type="file" id="picture" accept="image/*" hidden>
+            <span class="hint">A photo or screenshot with a code in it. It stays on your device.</span>
+        </section>
+
         <section>
             <h2>Scanned codes</h2>
             <ol id="results" class="results" aria-live="polite"><li class="empty">Nothing yet. A code is listed once while it stays in view.</li></ol>

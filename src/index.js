@@ -1,6 +1,7 @@
 /**
- * qr-camera-scanner: a camera barcode scanner for the web that never freezes
- * the page. The frame copy and decoding run in a Web Worker; see README.md.
+ * qr-camera-scanner: a barcode scanner for the web, from the camera or from
+ * pictures, that never freezes the page. The frame copy and decoding run in
+ * a Web Worker; see README.md.
  *
  * @module qr-camera-scanner
  */
@@ -14,5 +15,6 @@ export { DarkWatch } from './darkness.js';
 export { SlowWatch } from './slowness.js';
 export { ReadStats } from './stats.js';
 export { RepeatFilter } from './repeat.js';
+export { ImageScanner, scanImage, SCAN_IMAGE_DEFAULTS } from './scan-image.js';
 
 export default QrCameraScanner;

@@ -123,7 +123,7 @@ test('the camera, the read loop and delivery also work through a reactive Proxy'
             queueMicrotask(() => this.onmessage({
                 data: message.type === 'init'
                     ? { id: message.id, engine: 'zxing', acceptsBitmap: true }
-                    : { id: message.id, result: { data: 'hello', format: 'qr_code', cornerPoints: [] }, luma: null, engine: 'zxing', acceptsBitmap: true },
+                    : { id: message.id, results: [{ data: 'hello', format: 'qr_code', cornerPoints: [] }], luma: null, engine: 'zxing', acceptsBitmap: true },
             }));
         },
         terminate() {},

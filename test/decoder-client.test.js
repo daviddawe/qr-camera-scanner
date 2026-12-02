@@ -38,7 +38,7 @@ class FakeWorker {
 
 const nativeDecoder = (message) => (message.type === 'init'
     ? { engine: 'native', acceptsBitmap: true }
-    : { result: { data: 'hello', format: 'qr_code', cornerPoints: [] }, luma: 120, engine: 'native', acceptsBitmap: true });
+    : { results: [{ data: 'hello', format: 'qr_code', cornerPoints: [] }], luma: 120, engine: 'native', acceptsBitmap: true });
 
 test('starts once and decodes', async () => {
     let created = 0;
@@ -53,7 +53,7 @@ test('starts once and decodes', async () => {
     assert.equal(created, 1);
 
     const reply = await client.decode({ data: { buffer: new ArrayBuffer(4) } }, true);
-    assert.deepEqual(reply, { result: { data: 'hello', format: 'qr_code', cornerPoints: [] }, luma: 120 });
+    assert.deepEqual(reply, { results: [{ data: 'hello', format: 'qr_code', cornerPoints: [] }], luma: 120 });
 });
 
 test('a bitmap is transferred as the bitmap itself; ImageData as its buffer', async () => {
@@ -180,7 +180,7 @@ test('an init error from the worker is remembered', async () => {
 test('the engine follows a switch reported by the worker', async () => {
     const client = new DecoderClient(() => new FakeWorker((m) => (m.type === 'init'
         ? { engine: 'native', acceptsBitmap: true }
-        : { result: null, luma: null, engine: 'zxing', acceptsBitmap: false })), CONFIG);
+        : { results: [], luma: null, engine: 'zxing', acceptsBitmap: false })), CONFIG);
     await client.ready();
     await client.decode({ data: { buffer: new ArrayBuffer(4) } }, false);
     assert.deepEqual(client.info, { engine: 'zxing', acceptsBitmap: false });
@@ -272,4 +272,36 @@ test('close() rejects what is pending and stops the worker', async () => {
     await assert.rejects(ready, /closed/);
     assert.equal(worker.terminated, true);
     await assert.rejects(client.ready(), /closed/);
+});
+
+test('the loading notice never shortens a longer time limit, and a no-limit decode stays unlimited', async () => {
+    const loadingOnly = () => new FakeWorker((m) => (m.type === 'init' ? { engine: 'native', acceptsBitmap: true } : { loading: true }));
+    const timers = mock.timers;
+    timers.enable({ apis: ['setTimeout'] });
+    try {
+        const longer = new DecoderClient(loadingOnly, CONFIG);
+        await longer.ready();
+        let settled = false;
+        longer.decode({ data: { buffer: new ArrayBuffer(4) } }, false, INIT_TIMEOUT_MS * 2).then(() => { settled = true; }, () => { settled = true; });
+        await new Promise((r) => queueMicrotask(r));
+        await new Promise((r) => queueMicrotask(r));
+        timers.tick(INIT_TIMEOUT_MS + 1);
+        await Promise.resolve();
+        assert.equal(settled, false, 'still within the longer limit after the start-up time');
+        timers.tick(INIT_TIMEOUT_MS * 2);
+        await new Promise((r) => setImmediate(r));
+        assert.equal(settled, true, 'rejected once the longer limit passed');
+
+        const unlimited = new DecoderClient(loadingOnly, CONFIG);
+        await unlimited.ready();
+        let done = false;
+        unlimited.decode({ data: { buffer: new ArrayBuffer(4) } }, false, Infinity).then(() => { done = true; }, () => { done = true; });
+        await new Promise((r) => queueMicrotask(r));
+        await new Promise((r) => queueMicrotask(r));
+        timers.tick(INIT_TIMEOUT_MS * 10);
+        await new Promise((r) => setImmediate(r));
+        assert.equal(done, false, 'Infinity stays unlimited after the loading notice');
+    } finally {
+        timers.reset();
+    }
 });

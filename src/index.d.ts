@@ -22,8 +22,77 @@ export interface ScanResult {
     data: string;
     /** The barcode format, as BarcodeDetector names it (e.g. 'qr_code'). */
     format: string;
-    /** Corners of the code, in camera picture pixels. */
+    /**
+     * Corners of the code, in camera picture pixels. scanImage: in the
+     * picture's pixels as the browser opened it (whether a photo's stored
+     * rotation is applied differs between browsers), also when it was scaled.
+     */
     cornerPoints: Point[];
+}
+
+/** What scanImage() reads: a picked file or Blob, or anything createImageBitmap accepts. */
+export type ScanImageSource =
+    | Blob
+    | HTMLImageElement
+    | HTMLCanvasElement
+    | OffscreenCanvas
+    | ImageBitmap
+    | ImageData
+    | SVGImageElement
+    | VideoFrame;
+
+export interface ScanImageOptions {
+    /** Barcode formats to read, as BarcodeDetector names them (default ['qr_code']). */
+    formats?: string[];
+    /**
+     * Longest side, in pixels, the picture is scaled down to before decoding
+     * (default 2048). Infinity reads it at full size: allowed, but a very
+     * large photo (say 50 megapixels) can then take seconds and hundreds of
+     * MB of memory, and may hit timeoutMs. For pictures whose size is known
+     * first (files, <img>, canvas, bitmaps, ImageData) the browser is asked
+     * to open them straight at the smaller size, where it supports that.
+     */
+    maxSide?: number;
+    /**
+     * How long the decode step may take before it rejects with a TimeoutError
+     * (default 30000 ms; Infinity: no limit). If the worker has to load its
+     * WebAssembly during that step, it gets at least 30 s. Not counted:
+     * loading the picture (an <img> is awaited until it loads) and starting
+     * the decoder, which has its own limit of 30 s.
+     */
+    timeoutMs?: number;
+    /** Use the browser's BarcodeDetector when it reads the requested formats (default true). */
+    preferNative?: boolean;
+    /** Where to load zxing_reader.wasm from (default: the bundled file). Must be a file you serve, never user input. */
+    wasmUrl?: string | null;
+    /** Creates the decode worker (default: the bundled worker). Same rule as wasmUrl. */
+    workerFactory?: (() => Worker) | null;
+}
+
+/** The defaults of scanImage() and ImageScanner. */
+export declare const SCAN_IMAGE_DEFAULTS: Readonly<Required<ScanImageOptions>>;
+
+/**
+ * Reads every code in a still picture, without a camera, in a short-lived
+ * worker. Resolves to every code found ([] when none). Rejects if the
+ * picture cannot be read, the decoder cannot load, or timeoutMs passes.
+ * An <img> is waited for until it loads (one with loading="lazy" that is
+ * off screen never does). For many pictures in a row, use ImageScanner.
+ */
+export declare function scanImage(image: ScanImageSource, options?: ScanImageOptions): Promise<ScanResult[]>;
+
+/**
+ * Reads still pictures with one worker, for many in a row: the decoder
+ * loads once. Scans run one at a time, in the order asked, so each
+ * timeoutMs counts only its own picture; after a failure the next scan
+ * starts a fresh worker. Call close() when done.
+ */
+export declare class ImageScanner {
+    constructor(options?: ScanImageOptions);
+    /** Every code in the picture ([] when none); rejects after close(). */
+    scan(image: ScanImageSource): Promise<ScanResult[]>;
+    /** Stops the worker; scans running or waiting, and later ones, reject ("ImageScanner: closed"). */
+    close(): void;
 }
 
 export type FacingMode = 'environment' | 'user';
@@ -157,6 +226,9 @@ export declare class QrCameraScanner {
      * @throws TypeError when `video` is not a video element or `onDecode` not a function
      */
     constructor(video: HTMLVideoElement, onDecode: (result: ScanResult) => boolean | void | Promise<unknown>, options?: QrCameraScannerOptions);
+
+    /** Same as the scanImage() export: every code in a still picture, no camera needed. */
+    static scanImage(image: ScanImageSource, options?: ScanImageOptions): Promise<ScanResult[]>;
 
     /**
      * The cameras. Labels (and sometimes ids) come only after the camera was

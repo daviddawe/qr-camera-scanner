@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_OPTIONS, resolveOptions } from '../src/defaults.js';
+import { DEFAULT_OPTIONS, resolveOptions, resolveScanImageOptions, SCAN_IMAGE_DEFAULTS } from '../src/defaults.js';
 
 test('defaults fill in what is not given', () => {
     const options = resolveOptions({ camera: 'user' });
@@ -43,4 +43,15 @@ test('formats: a copy, never the frozen default; empty falls back to QR', () => 
 
 test('the defaults object cannot be changed by accident', () => {
     assert.ok(Object.isFrozen(DEFAULT_OPTIONS));
+});
+
+test('scanImage options: limits of at least 1, Infinity allowed; the decoder defaults are the scanner\'s', () => {
+    const d = resolveScanImageOptions();
+    assert.deepEqual([d.maxSide, d.timeoutMs], [2048, 30_000]);
+    assert.deepEqual(d.formats, [...DEFAULT_OPTIONS.formats]);
+    assert.equal(SCAN_IMAGE_DEFAULTS.preferNative, DEFAULT_OPTIONS.preferNative);
+    const unlimited = resolveScanImageOptions({ maxSide: Infinity, timeoutMs: Infinity });
+    assert.deepEqual([unlimited.maxSide, unlimited.timeoutMs], [Infinity, Infinity]);
+    const nonsense = resolveScanImageOptions({ maxSide: 0, timeoutMs: 'soon', formats: [], preferNative: 'no' });
+    assert.deepEqual([nonsense.maxSide, nonsense.timeoutMs, nonsense.formats, nonsense.preferNative], [2048, 30_000, ['qr_code'], true]);
 });

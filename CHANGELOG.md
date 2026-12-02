@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (2026-12-02)
+
+- Read every code in a photo, screenshot or uploaded file, without a camera
+  (`scanImage(file)`).
+- Big photos are scaled down to 2048 pixels before reading (`maxSide`,
+  `Infinity` for full size).
+- For many pictures in a row, one `ImageScanner` loads the reader only once.
+
 ## 0.2.0 (2026-12-01)
 
 - Without a drawn box, the whole camera picture is read, so codes near the

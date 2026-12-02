@@ -2,14 +2,14 @@
 
 > Browser library for scanning QR codes and other barcodes with the device camera. Decoding runs in a Web Worker and frames are handed to it without a blocking copy on the page, so scanning never freezes the page (the camera picture itself can still be slow on some phones; see `onSlowChange`). Uses the browser's BarcodeDetector where it supports the requested formats, otherwise ZXing-C++ compiled to WebAssembly (bundled, served from the app's own origin, no CDN). No UI and no framework dependency: the app draws its own interface.
 
-This file is for AI assistants (any model) helping a developer use the package, and for people who want the full reference in one place. It describes version 0.2.x. The type definitions in `src/index.d.ts` are the authoritative API; if this file and the types ever disagree, trust the types.
+This file is for AI assistants (any model) helping a developer use the package, and for people who want the full reference in one place. It describes version 0.3.x. The type definitions in `src/index.d.ts` are the authoritative API; if this file and the types ever disagree, trust the types.
 
 ## Requirements (check these first)
 
 - **A bundler** that understands `new Worker(new URL('./file.js', import.meta.url))` and `new URL('./file.wasm', import.meta.url)`: Vite, webpack 5, Parcel, Rollup with the usual plugins. It does not work as a plain `<script>` tag or from a CDN import.
 - **HTTPS or localhost.** Browsers only allow the camera in a secure context. On plain HTTP over a network address, `start()` rejects and `cameraErrorKind(error)` returns `'insecure'`.
-- **Content Security Policy**, if the site has one: `worker-src 'self'`, `script-src 'wasm-unsafe-eval'`, and `connect-src` must allow `'self'` (the worker fetches the `.wasm` file from your site). Browsers older than Chrome 97, Firefox 102 or Safari 16 do not know `'wasm-unsafe-eval'` and need `'unsafe-eval'` instead.
-- **Browsers:** made for recent Chrome, Edge, Safari 15+ and Firefox 114+ (module workers are required). Tested so far in Chrome on Android and on desktop; Safari and Firefox are not tested yet.
+- **Content Security Policy**, if the site has one: `worker-src 'self'`, `script-src 'wasm-unsafe-eval'`, and `connect-src` must allow `'self'` (the worker fetches the `.wasm` file from your site). Browsers older than Chrome 97, Firefox 102 or Safari 16 do not know `'wasm-unsafe-eval'` and need `'unsafe-eval'` instead. For `scanImage` of files, also `img-src blob:`: it lets the picture's size be read first, so it can be opened at the smaller size; without it scanning still works, but a big photo is opened at full size first and the browser reports a CSP violation.
+- **Browsers:** made for recent Chrome, Edge, Safari 15+ and Firefox 114+ (module workers are required). Tested so far in Chrome on Android and on desktop; Safari and Firefox are not tested yet. `scanImage` / `ImageScanner` are tested only in desktop Chrome, on generated pictures and a few real phone photos.
 - **Vite dev server:** works without configuration (tested with Vite 8). If a dev server cannot find the worker or the `.wasm` file, add `optimizeDeps: { exclude: ['qr-camera-scanner'] }` to the Vite config.
 - **Server rendering (Next.js, Nuxt, SvelteKit, ...):** importing the package on the server is safe (it touches no browser API when imported). Create the scanner only in the browser: inside `useEffect` (React, in a `'use client'` component), `onMounted` (Vue), `onMount` (Svelte). Bundling through Next.js (webpack or Turbopack) has not been tested yet; Turbopack in particular may need checking.
 
@@ -275,6 +275,39 @@ setInterval(() => console.log(scanner.stats()), 1000);
 
 Stop reading for a while but keep the camera picture: `scanner.pause()` and later `scanner.resume()`. Turn the camera off: `scanner.stop()` (start again with `start()`), or `scanner.destroy()` for good.
 
+Read a picture instead of the camera (an uploaded file, a photo, a screenshot; also the fallback when the camera is blocked). No camera, no `<video>`, no permission:
+
+```js
+import { scanImage } from 'qr-camera-scanner'; // or QrCameraScanner.scanImage
+
+input.addEventListener('change', async () => {
+  const file = input.files[0];
+  input.value = ''; // the same file can be picked again
+  if (!file) return;
+  const codes = await scanImage(file);          // [{ data, format, cornerPoints }, ...], [] when none
+  if (codes.length === 0) { showMessage('No code in that picture'); return; }
+  codes.forEach((code) => use(code.data));
+});
+```
+
+Pictures with a longest side over 2048 pixels are scaled down before decoding (fast, and enough for any code that is not tiny in the picture). `{ maxSide: 4000 }` sets another limit; `{ maxSide: Infinity }` reads the full picture: allowed, but a very large photo can then take seconds and hundreds of MB, so raise `timeoutMs` too (it limits the decode step; `Infinity`: no limit there, though a worker that must load its WebAssembly mid-scan gets at least 30 s. Starting the decoder has its own 30 s limit, and loading the picture none). Corner points are in the picture's pixels as the browser opened it, also when it was scaled; whether a photo's stored rotation (EXIF) is applied differs between browsers, so for rotated phone photos the points may be on the unrotated picture. For files and `<img>`, canvas, bitmap and ImageData sources the browser is asked to open the picture straight at the smaller size (less memory, where the browser supports it); only when the size cannot be known first is the full picture opened before scaling, and a browser that ignores the size asked for gets the picture drawn smaller on a canvas. An `<img>` is waited for until it loads: one with `loading="lazy"` that is off screen never does (`ImageScanner.close()` ends such a wait). A picture from another site (an `<img>` with a foreign `src`) can only be read if that site allows it (CORS, `crossorigin` on the `<img>`); otherwise `scanImage` rejects (a `DataCloneError` or `SecurityError`, depending on the browser).
+
+Many pictures in a row (a batch upload, a folder): one `ImageScanner` loads the decoder once instead of once per picture.
+
+```js
+import { ImageScanner } from 'qr-camera-scanner';
+
+const images = new ImageScanner();            // same options as scanImage
+try {
+  for (const file of input.files) {
+    const codes = await images.scan(file);    // one at a time, in order
+    codes.forEach((code) => use(code.data));
+  }
+} finally {
+  images.close();                             // stops the worker
+}
+```
+
 ## API reference
 
 ### Imports
@@ -285,6 +318,9 @@ import {
   QrCameraScanner,  // same class
   cameraErrorKind,  // camera error -> kind
   DEFAULT_OPTIONS,  // every default value
+  scanImage,        // every code in a still picture (also QrCameraScanner.scanImage)
+  ImageScanner,     // the same for many pictures, one worker
+  SCAN_IMAGE_DEFAULTS, // every default of scanImage / ImageScanner
   frameRegion,      // building blocks for custom setups:
   centerRegion,
   RepeatFilter,
@@ -311,6 +347,8 @@ import QrCameraScanner, {
   type FacingMode,             // 'environment' | 'user'
   type Region,                 // { x, y, width, height } in camera pixels
   type ObjectFit,              // 'cover' | 'contain' | 'fill' | 'none' | 'scale-down'
+  type ScanImageOptions,       // scanImage / ImageScanner options
+  type ScanImageSource,        // what scanImage reads: File, Blob, <img>, canvas, ImageBitmap, ...
 } from 'qr-camera-scanner';
 ```
 
@@ -372,6 +410,22 @@ Invalid numbers fall back to the default instead of throwing.
 | `forgetLastCode()` | `void` | the last code is reported again on its next read |
 | `restartQuiet()` | `void` | the `repeatQuietMs` wait starts over now |
 | `QrCameraScanner.listCameras()` | `Promise<Array<{ id, label }>>` | static; call after `start()` |
+| `QrCameraScanner.scanImage(image, options?)` | `Promise<ScanResult[]>` | static, same as the `scanImage` export (below) |
+
+### `scanImage(image, options?)`
+
+Reads every code in a still picture, in a short-lived worker (the same decoder as the camera, never a CDN), and resolves to `[{ data, format, cornerPoints }, ...]`, `[]` when none. `image`: a `File` or `Blob`, an `<img>` (it waits for it to load), `<canvas>`, `OffscreenCanvas`, `ImageBitmap` (yours is not closed), `ImageData`, `VideoFrame`, an SVG `<image>` (already loaded). Rejects when the picture cannot be read (a picture from another site without CORS: `DataCloneError` or `SecurityError`, by browser), the decoder cannot load, or `timeoutMs` passes (`TimeoutError`).
+
+| Option | Default | What it does |
+|---|---|---|
+| `formats` | `['qr_code']` | barcode formats to read |
+| `maxSide` | `2048` | longest side the picture is scaled down to before decoding; `Infinity`: full size (very large photos can take seconds and hundreds of MB) |
+| `timeoutMs` | `30000` | how long the decode step may take (at least 30 s if the worker loads its WebAssembly meanwhile); `Infinity`: no limit. Starting the decoder has its own 30 s limit |
+| `preferNative`, `wasmUrl`, `workerFactory` | as for the scanner | same meaning and rules as the scanner options |
+
+### `new ImageScanner(options?)`
+
+The same reading for many pictures: one worker, the decoder loaded once. Options as for `scanImage`. `scan(image)` resolves to the codes in that picture; scans run one at a time in the order asked, so each `timeoutMs` counts only its own picture, and after a failure (a time limit, a decoder that stopped) the next scan starts a fresh worker. `close()` stops the worker; scans running or waiting, and later ones, reject with "ImageScanner: closed" (also one still waiting for its picture to load).
 
 ### Properties (read-only)
 
@@ -395,6 +449,7 @@ Returns `'permission'` (blocked by the user or browser), `'no-camera'`, `'in-use
 | camera stays on after leaving the page or component | `destroy()` was not called on unmount |
 | camera names are empty or generic | call `listCameras()` after `start()` |
 | torch or zoom buttons do nothing | check `hasTorch()` / `zoomRange()`; many cameras (most front cameras, desktop webcams) have neither, and browser support varies |
+| `scanImage` finds nothing in a big photo where the code is tiny | the code was scaled too small: raise `maxSide` (or `Infinity`, with a higher `timeoutMs`), or crop the photo to the code first |
 | scanning feels slow on one device | turn on `collectStats` and look at `readMs`, `readsPerSecond`, `cameraFps` and `picture`; lower `width`/`height` or `maxScansPerSecond` |
 | the camera picture stutters although `readMs` is low and the page has no long tasks | the camera itself delivers few pictures (`cameraFps` low): some phones throttle it, strongly under battery saver. No page can change that; use `onSlowChange` to tell the user |
 

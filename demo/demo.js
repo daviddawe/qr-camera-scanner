@@ -177,6 +177,24 @@ function stop() {
 
 buttons.start.addEventListener('click', start);
 buttons.stop.addEventListener('click', stop);
+
+// Scanning a picture: no camera needed, every code in it is listed.
+const picture = $('picture');
+$('pickPicture').addEventListener('click', () => picture.click());
+picture.addEventListener('change', async () => {
+    const file = picture.files && picture.files[0];
+    picture.value = ''; // the same file can be picked again
+    if (!file) return;
+    showStatus('Reading the picture…');
+    try {
+        const codes = await QrCameraScanner.scanImage(file); // QR codes, like the camera above
+        codes.forEach((code) => addResult(code.data));
+        showStatus(codes.length ? '' : 'No code found in that picture.');
+    } catch (e) {
+        console.warn(e);
+        showStatus('That picture could not be read.');
+    }
+});
 buttons.switch.addEventListener('click', async () => {
     const next = facing === 'environment' ? 'user' : 'environment';
     buttons.switch.disabled = true;

@@ -10,7 +10,7 @@
 /**
  * @typedef {{ engine: 'native' | 'zxing', acceptsBitmap: boolean }} DecoderInfo
  * @typedef {{ data: string, format: string, cornerPoints: Array<{ x: number, y: number }> }} DecodedCode
- * @typedef {{ result: DecodedCode | null, luma: number | null }} DecodeReply
+ * @typedef {{ results: DecodedCode[], luma: number | null }} DecodeReply every code found ([] when none)
  */
 
 /**
@@ -21,6 +21,13 @@ export const INIT_TIMEOUT_MS = 30_000;
 
 /** How long one frame may take to decode before the worker is given up. */
 export const DECODE_TIMEOUT_MS = 10_000;
+
+/**
+ * The longest delay a browser timer can wait (2^31 - 1 ms, about 24.8
+ * days); a longer one fires at once. Longer time limits, Infinity included,
+ * therefore mean no time limit at all.
+ */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * @param {string} message
@@ -125,18 +132,20 @@ export class DecoderClient {
      * or a worker that reports it can no longer decode, fails the decoder
      * (the worker is stopped; reset() allows a new start). While the worker
      * switches to ZXing mid-decode (loading its WebAssembly), the start-up
-     * time limit applies instead of the per-frame one.
+     * time limit applies, or `timeoutMs` if that is longer.
      *
      * @param {ImageBitmap | ImageData} image
      * @param {boolean} measure also measure the frame's mean brightness
+     * @param {number} [timeoutMs] how long the decode may take; longer than a
+     *   timer can wait (Infinity included) means no limit
      * @returns {Promise<DecodeReply>}
      */
-    async decode(image, measure) {
+    async decode(image, measure, timeoutMs = DECODE_TIMEOUT_MS) {
         let reply;
         try {
             await this.ready();
             const transfer = 'close' in image ? [image] : [image.data.buffer];
-            reply = await this._request({ type: 'decode', image, measure }, /** @type {Transferable[]} */ (transfer), DECODE_TIMEOUT_MS);
+            reply = await this._request({ type: 'decode', image, measure }, /** @type {Transferable[]} */ (transfer), timeoutMs);
         } catch (error) {
             if ('close' in image) image.close(); // no-op if it was transferred
             if (error instanceof Error && (error.name === 'TimeoutError' || /** @type {any} */ (error).fatal)) {
@@ -148,7 +157,7 @@ export class DecoderClient {
             // The worker may have replaced a failing native detector with ZXing.
             this._info = { engine: reply.engine, acceptsBitmap: !!reply.acceptsBitmap };
         }
-        return { result: reply.result || null, luma: reply.luma == null ? null : reply.luma };
+        return { results: Array.isArray(reply.results) ? reply.results : [], luma: reply.luma == null ? null : reply.luma };
     }
 
     /** Forgets a failed start, so the next ready() tries again. */
@@ -207,6 +216,7 @@ export class DecoderClient {
             let timer;
             const arm = (ms) => {
                 clearTimeout(timer);
+                if (!(ms <= MAX_TIMER_MS)) return; // no limit (also NaN)
                 timer = setTimeout(() => {
                     if (this._pending.delete(id)) {
                         reject(timeoutError(`Decoder did not answer within ${ms} ms`));
@@ -222,8 +232,8 @@ export class DecoderClient {
                     clearTimeout(timer);
                     reject(reason);
                 },
-                /** The worker is loading ZXing for this request: give it the start-up time. */
-                extend: () => arm(INIT_TIMEOUT_MS),
+                /** The worker is loading ZXing for this request: give it the start-up time (never less than asked). */
+                extend: () => arm(Math.max(timeoutMs, INIT_TIMEOUT_MS)),
             };
             this._pending.set(id, entry);
             arm(timeoutMs);
