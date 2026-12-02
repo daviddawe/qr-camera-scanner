@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
-const pages = ['ours', 'html5-qrcode', 'zxing-browser', 'qr-scanner', 'react-qr-scanner', 'vue-qrcode-reader'];
+const pages = ['ours', 'html5-qrcode', 'zxing-browser', 'qr-scanner', 'react-qr-scanner', 'vue-qrcode-reader', 'files'];
 
 export default defineConfig({
     root: resolve(import.meta.dirname, 'pages'),

@@ -37,6 +37,31 @@ Every library runs with the settings its own README shows, nothing tuned.
 4. `summarize.mjs` writes `results/summary-*.md` from `results/raw-*.jsonl`.
    Results stay on your machine (`results/` is not in git): they describe the
    computer they were measured on.
+5. Still pictures instead of the camera. `make-pictures.mjs` draws 14
+   phone-sized "photos" (12 megapixels, one of 48) with a known code each:
+   a printed ticket in dim light (dark card, light code with a thin margin,
+   turned and tilted), the same with a slightly / very / extremely shaky
+   hand, out of focus, in a dark venue, with glare, turned sideways and
+   upside down (the pixels turned, no EXIF rotation note); a small code far
+   away, a phone screen in dark mode, a
+   damaged code, two codes, and a 48-megapixel photo.
+   `pictures/overview.png` shows them all. The extreme shake is calibrated
+   past what any decoder here reads (as real blurred photos are), so the set
+   also shows where reading ends.
+   `files.mjs` runs them through every library's own "scan a picture" call
+   (`scanImage`, html5-qrcode `scanFileV2`, qr-scanner `scanImage`,
+   @zxing/browser `decodeFromImageUrl`) and prints, per picture, whether the
+   right code was read, any wrong read, and the time. Given file names, it
+   scans your own pictures instead. It writes nothing. (react-qr-scanner and
+   vue-qrcode-reader read pictures with the same ZXing-C++ engine as this
+   package.) Each picture's noise comes from a seed of its own, so a
+   borderline picture can go either way for a library; compare totals, not
+   single cells.
+
+![The generated pictures](pictures/overview.png)
+
+First run `npm install` in the repository root (it also puts the ZXing
+`.wasm` file in `src/`, which the pages use), then, in `bench/`:
 
 ```sh
 npm install --ignore-scripts
@@ -44,7 +69,13 @@ npm run videos      # about 750 MB in videos/ (not in git)
 npm run build
 npm run bench       # about 1.5 hours; --scenes= --libs= --rates= --reps= --duration=
 node summarize.mjs
+npm run pictures    # about 110 MB in pictures/ (only overview.png is in git)
+npm run files       # or: node files.mjs photo1.jpg photo2.png
 ```
+
+The scripts start their own headless Chrome. They look for it in the usual
+places on Windows, macOS and Linux; set `CHROME` to its path if yours is
+elsewhere, and `CDP_PORT` if port 9222 is taken.
 
 ## Measured
 
@@ -79,5 +110,7 @@ node summarize.mjs
 - react-qr-scanner and vue-qrcode-reader load their decoder from a public CDN
   by default; their first read includes that download (after the warm-up it
   usually comes from the browser cache).
-- Generated pictures are cleaner than a real camera in some ways (no motion
-  blur, no autofocus hunting) and harsher in others (the `dim` scene).
+- The generated camera videos are cleaner than a real camera in some ways
+  (no motion blur, no autofocus hunting) and harsher in others (the `dim`
+  scene). The still pictures do include shake, wrong focus, glare and noise,
+  but drawn ones: real photos add lens and compression effects.

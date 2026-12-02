@@ -5,3 +5,5 @@ demo/dist/
 bench/videos/
 bench/dist/
 bench/results/
+bench/pictures/*
+!bench/pictures/overview.png

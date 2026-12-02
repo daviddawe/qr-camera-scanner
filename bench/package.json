@@ -5,8 +5,10 @@
   "description": "Speed and reliability benchmark of qr-camera-scanner against popular web scanners. Not part of the npm package.",
   "scripts": {
     "videos": "node make-videos.mjs",
+    "pictures": "node make-pictures.mjs",
     "build": "vite build",
-    "bench": "node run.mjs"
+    "bench": "node run.mjs",
+    "files": "node files.mjs"
   },
   "dependencies": {
     "@yudiel/react-qr-scanner": "2.6.0",

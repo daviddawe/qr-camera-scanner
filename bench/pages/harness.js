@@ -7,6 +7,8 @@ const STARTUP_MS = 2000;
 const state = {
     t0: null,
     reads: [],
+    /** Named moments a page records (e.g. camera on, decoder ready), ms since start. */
+    marks: {},
     /** { t, ms } */
     longTasks: [],
     /** { t, gap } between two screen frames */
@@ -37,6 +39,11 @@ export function onRead(text) {
     state.reads.push({ t: performance.now() - state.t0, text: String(text) });
 }
 
+/** Records when something happened, the first time only. */
+export function mark(name) {
+    if (!(name in state.marks)) state.marks[name] = performance.now() - state.t0;
+}
+
 function phase(from, to) {
     const tasks = state.longTasks.filter((x) => x.t >= from && x.t < to);
     const gaps = state.gaps.filter((x) => x.t >= from && x.t < to);
@@ -55,6 +62,7 @@ window.benchSummary = () => {
     return {
         elapsedMs: elapsed,
         reads: state.reads,
+        marks: state.marks,
         startup: phase(0, Math.min(STARTUP_MS, elapsed)),
         steady: phase(STARTUP_MS, elapsed),
     };
