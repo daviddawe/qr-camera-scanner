@@ -1,7 +1,7 @@
 /**
  * qr-camera-scanner: a barcode scanner for the web, from the camera or from
- * pictures, that never freezes the page. The frame copy and decoding run in
- * a Web Worker; see README.md.
+ * pictures. Decoding runs in a Web Worker, so it does not freeze the page; see
+ * README.md.
  *
  * @module qr-camera-scanner
  */

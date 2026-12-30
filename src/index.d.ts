@@ -30,7 +30,7 @@ export interface ScanResult {
     cornerPoints: Point[];
 }
 
-/** What scanImage() reads: a picked file or Blob, or anything createImageBitmap accepts. */
+/** What scanImage() reads: a picked file or Blob, or one of these picture sources (an `<img>` is waited for). */
 export type ScanImageSource =
     | Blob
     | HTMLImageElement
@@ -63,7 +63,11 @@ export interface ScanImageOptions {
     timeoutMs?: number;
     /** Use the browser's BarcodeDetector when it reads the requested formats (default true). */
     preferNative?: boolean;
-    /** Where to load zxing_reader.wasm from (default: the bundled file). Must be a file you serve, never user input. */
+    /**
+     * Where to load zxing_reader.wasm from (default: the bundled file). Must
+     * be a file you serve, never user input. Give a full URL, or a path
+     * starting with '/': others are looked up next to the worker, not the page.
+     */
     wasmUrl?: string | null;
     /** Creates the decode worker (default: the bundled worker). Same rule as wasmUrl. */
     workerFactory?: (() => Worker) | null;
@@ -77,7 +81,9 @@ export declare const SCAN_IMAGE_DEFAULTS: Readonly<Required<ScanImageOptions>>;
  * worker. Resolves to every code found ([] when none). Rejects if the
  * picture cannot be read, the decoder cannot load, or timeoutMs passes.
  * An <img> is waited for until it loads (one with loading="lazy" that is
- * off screen never does). For many pictures in a row, use ImageScanner.
+ * off screen never does). If nothing is found, it is read again with white,
+ * then with black behind its transparent parts. For many pictures in a row,
+ * use ImageScanner.
  */
 export declare function scanImage(image: ScanImageSource, options?: ScanImageOptions): Promise<ScanResult[]>;
 
@@ -89,7 +95,12 @@ export declare function scanImage(image: ScanImageSource, options?: ScanImageOpt
  */
 export declare class ImageScanner {
     constructor(options?: ScanImageOptions);
-    /** Every code in the picture ([] when none); rejects after close(). */
+    /**
+     * Every code in the picture ([] when none); rejects after close(). A
+     * canvas, ImageBitmap, ImageData or VideoFrame is copied right away, so it
+     * may be changed or closed while the scan waits its turn (each waiting
+     * copy takes memory); a file or <img> is opened when its turn comes.
+     */
     scan(image: ScanImageSource): Promise<ScanResult[]>;
     /** Stops the worker; scans running or waiting, and later ones, reject ("ImageScanner: closed"). */
     close(): void;
@@ -144,7 +155,11 @@ export interface QrCameraScannerOptions {
     releaseWhenHidden?: boolean;
     /** Use the browser's BarcodeDetector when it supports every requested format (default true). */
     preferNative?: boolean;
-    /** URL of zxing_reader.wasm (default: the copy shipped next to the worker, bundled with it). */
+    /**
+     * URL of zxing_reader.wasm (default: the copy shipped next to the worker,
+     * bundled with it). Give a full URL, or a path starting with '/': others
+     * are looked up next to the worker, not the page.
+     */
     wasmUrl?: string | null;
     /** Custom worker factory, e.g. `() => new Worker(workerUrl, { type: 'module' })` for the `qr-camera-scanner/worker` entry. */
     workerFactory?: (() => Worker) | null;
@@ -152,7 +167,8 @@ export interface QrCameraScannerOptions {
     onError?: ((error: unknown) => void) | null;
     /**
      * Report a code again only after it was out of view this long (ms); every
-     * read of it restarts the wait. 0 (default) reports every read.
+     * read of it restarts the wait. 0 (default) reports every read; Infinity
+     * reports each code once (every code read is then remembered).
      */
     repeatQuietMs?: number;
     /**
@@ -172,8 +188,8 @@ export interface QrCameraScannerOptions {
      * slowForMs) and when it is back to speed. Some phones throttle the camera
      * itself, for example under battery saver; a page cannot change that, but
      * it can tell the user. Counted from the video's frame count; off without
-     * this callback (or collectStats), and in browsers without
-     * getVideoPlaybackQuality().
+     * this callback (or collectStats), and in browsers that do not count
+     * camera pictures (Firefox).
      */
     onSlowChange?: ((slow: boolean) => void) | null;
     /** Pictures a second below which the camera counts as slow (default 8). */
@@ -198,6 +214,7 @@ export interface ScannerStats {
     readMs: { avg: number; max: number };
     /** Totals since the scanner was made. */
     reads: number;
+    /** Reads that found a code, repeats included (not the number of different codes). */
     codes: number;
     errors: number;
     /** Last measured mean brightness of the scan area, 0-255. */
@@ -206,7 +223,7 @@ export interface ScannerStats {
     picture: { width: number; height: number };
     /** The frame rate the camera reports it was set to. */
     frameRate: number | null;
-    /** Pictures a second the video actually received, last sample; null before the second one. */
+    /** Pictures a second the video actually received, last sample; null before the second one, or when the browser does not count them (Firefox). */
     cameraFps: number | null;
     facingMode: FacingMode | null;
     region: Region | null;
@@ -253,7 +270,7 @@ export declare class QrCameraScanner {
     /** Read statistics; null unless collectStats is on. */
     stats(): ScannerStats | null;
 
-    /** The next read of the last reported code is reported again (repeatQuietMs). */
+    /** The next read of the last reported code is reported again (repeatQuietMs). Inside onDecode: the code being handled. */
     forgetLastCode(): void;
     /** The repeat quiet time starts over now. */
     restartQuiet(): void;
@@ -262,12 +279,14 @@ export declare class QrCameraScanner {
      * Opens the camera and starts reading; rejects with the browser's camera
      * error, leaving the camera off. Also retries a decoder that failed to
      * load. Called while the page is hidden, the camera opens once it is shown.
+     * After stop() or destroy() during the opening it resolves, without a
+     * camera. With the camera already on, it plays a video the browser paused.
      */
     start(): Promise<void>;
     /**
      * Resolves once the decoder runs; rejects when its worker or WebAssembly
      * cannot load or does not answer in time. The camera is then turned off
-     * and onError told once, until start() is called again.
+     * and onError told once (in that order, so onError may call start()).
      */
     decoderReady(): Promise<DecoderInfo>;
     /** Stops reading; the camera stays on. */
@@ -343,18 +362,18 @@ export declare class SlowWatch {
     constructor(minFps: number, forMs: number);
     minFps: number;
     forMs: number;
-    /** Pictures a second over the last step, or null before the second sample. */
+    /** Pictures a second over the last step, or null before the second sample or while nothing was counted. */
     readonly fps: number | null;
     slowSince: number | null;
     readonly slow: boolean;
-    /** Feed the video's running frame count; returns whether  changed. */
+    /** Feed the video's running frame count; returns whether `slow` changed. */
     update(totalFrames: number, now: number): boolean;
     reset(): boolean;
 }
 
 export declare function centerRegion(width: number, height: number, share?: number): Region;
 
-/** The camera pixels under a frame box drawn over the video, for the video's object-fit. */
+/** The camera pixels under a frame box drawn over the video (its box without border and padding), for the video's object-fit. */
 export declare function frameRegion(
     picture: { width: number; height: number },
     videoBox: Box,

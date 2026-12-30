@@ -32,7 +32,9 @@ for (const scene of scenes) {
         const rs = pick((r) => r.scene === scene && r.lib === lib);
         const ok = rs.filter((r) => r.correctReads > 0).length;
         const wrong = rs.reduce((s, r) => s + (r.wrongReads || 0), 0);
-        return `${ok}/${rs.length}${wrong ? ` (${wrong} wrong)` : ''}`;
+        const codes = rs[0] && rs[0].expected ? rs[0].expected.length : 1;
+        const found = codes > 1 && ok ? `, ${fmt(median(rs.map((r) => r.distinctCorrect)))} of ${codes} codes` : '';
+        return `${ok}/${rs.length}${found}${wrong ? ` (${wrong} wrong)` : ''}`;
     }).join(' | ')} |\n`;
 }
 const total = libs.map((lib) => {

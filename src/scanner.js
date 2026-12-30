@@ -25,6 +25,7 @@ import {
     facingModeOf,
     hasTorch,
     openStream,
+    sameCamera,
     settingsOf,
     stopStream,
     videoConstraintsFor,
@@ -35,12 +36,12 @@ import { DarkWatch } from './darkness.js';
 import { DecoderClient } from './decoder-client.js';
 import { resolveOptions } from './defaults.js';
 import { FrameGrabber } from './frame-grabber.js';
-import { centerRegion, frameRegion } from './region.js';
+import { centerRegion, contentBox, frameRegion } from './region.js';
 import { RepeatFilter } from './repeat.js';
 import { scanImage } from './scan-image.js';
 import { SlowWatch } from './slowness.js';
 import { ReadStats } from './stats.js';
-import { createDefaultWorker, DEFAULT_WASM_URL } from './worker-source.js';
+import { createDefaultWorker, defaultWasmUrl } from './worker-source.js';
 
 /**
  * @typedef {import('./region.js').Region} Region
@@ -75,6 +76,10 @@ export class QrCameraScanner {
     _onDecode;
     /** @type {CameraChoice} */
     _camera;
+    /** Counts cameras chosen while stopped, so that an older switch, still running, cannot undo them. */
+    _choiceWhileStopped = 0;
+    /** What the open stream was opened for. @type {CameraChoice | null} */
+    _streamCamera = null;
     /** @type {FacingMode | null} */
     _facingMode = null;
     /** @type {MediaStream | null} */
@@ -89,6 +94,8 @@ export class QrCameraScanner {
     _cameraQueue = Promise.resolve();
     /** Identifies the latest start() call, so an older failing one cannot undo a newer one. */
     _startToken = 0;
+    /** Counts stop() calls, so that a start() can tell it was stopped while the camera opened. */
+    _stops = 0;
 
     /** Bumped whenever reading stops or the stream changes; a stale read checks it and quits. */
     _generation = 0;
@@ -110,6 +117,10 @@ export class QrCameraScanner {
     _frames = new FrameGrabber();
     /** @type {RepeatFilter} */
     _repeat;
+    /** Whether a code is being handed to the app right now (see _deliver). */
+    _delivering = false;
+    /** Whether the app called forgetLastCode() about the code being handed to it. */
+    _forgetDelivered = false;
     /** @type {DarkWatch} */
     _dark;
     /** @type {ReadStats | null} */
@@ -151,7 +162,7 @@ export class QrCameraScanner {
         this._options = resolveOptions(options);
         this._camera = cameraChoice(this._options.camera);
         this._decoder = new DecoderClient(this._options.workerFactory || createDefaultWorker, {
-            wasmUrl: this._options.wasmUrl || DEFAULT_WASM_URL,
+            wasmUrl: this._options.wasmUrl || defaultWasmUrl(),
             preferNative: this._options.preferNative,
             formats: this._options.formats,
         });
@@ -263,29 +274,50 @@ export class QrCameraScanner {
      * error, leaving the camera off. Also retries a decoder that failed to
      * load. Called while the page is hidden, the camera opens once it is
      * shown. If stop() or destroy() is called before the camera opened,
-     * start() resolves without opening it.
+     * start() resolves without opening it, also when opening it fails. With
+     * the camera already open, a video that lost its picture or was paused by
+     * the browser (taken out of the page and put back) shows it again.
      */
     async start() {
         if (this._destroyed) throw new Error('QrCameraScanner: destroyed');
         const token = ++this._startToken;
+        const stops = this._stops;
         this._active = true;
         this._paused = false;
         this._suspended = false; // re-set by _openCamera while the page is hidden
         this._decoder.reset();
-        this._decoder.ready().catch(() => {}); // load while the camera opens
+        const loading = this._decoder.ready(); // while the camera opens
         try {
             await this._exclusive(async () => {
+                // The app stopped the track itself, which sends no event, or
+                // this is the camera from before stop(), opened late.
+                const unusable = this._stream
+                    && ((this.track && this.track.readyState === 'ended') || !sameCamera(this._streamCamera, this._camera));
+                if (unusable) {
+                    this._cancelRead();
+                    this._releaseStream();
+                }
                 if (!this._stream && this._active && !this._suspended) {
                     await this._openCamera(this._camera);
+                } else if (this._stream) {
+                    await this._replay();
                 }
             });
         } catch (error) {
+            if (stops !== this._stops) return; // stopped meanwhile: nobody is waiting for this camera
             if (token === this._startToken) {
                 this._active = false;
+                this._cancelRead(); // a running scanner may fail here too, see _replay()
                 this._releaseStream();
             }
             throw error;
         }
+        // Not left to the next read, which may never come (paused). After
+        // this start() has settled, so that onError has the last word; a
+        // newer start() looks after itself.
+        loading.catch(() => setTimeout(() => {
+            if (token === this._startToken) this._handleDecoderFailure();
+        }));
         this._scheduleRead();
     }
 
@@ -317,6 +349,7 @@ export class QrCameraScanner {
 
     /** Camera off and reading stopped; start() opens it again. */
     stop() {
+        this._stops++;
         this._active = false;
         this._suspended = false;
         this._cancelRead();
@@ -346,9 +379,12 @@ export class QrCameraScanner {
         const next = cameraChoice(camera);
         if (!this._active) {
             this._camera = next;
+            this._choiceWhileStopped++;
             return;
         }
+        const choice = this._choiceWhileStopped;
         await this._exclusive(async () => {
+            if (choice !== this._choiceWhileStopped) return; // stopped and chosen anew meanwhile
             if (!this._active) {
                 this._camera = next;
                 return;
@@ -360,6 +396,7 @@ export class QrCameraScanner {
             try {
                 await this._openCamera(next);
             } catch (error) {
+                if (choice !== this._choiceWhileStopped) throw error; // the newer choice stands
                 this._camera = previous;
                 try {
                     await this._openCamera(previous); // does nothing if stopped, destroyed or hidden meanwhile
@@ -427,7 +464,7 @@ export class QrCameraScanner {
             try {
                 await this._openCamera(this._camera);
             } catch (error) {
-                this._report(error); // the scanner has no camera now; the app may offer start()
+                if (this._active) this._report(error); // the scanner has no camera now; the app may offer start()
                 throw error;
             } finally {
                 this._scheduleRead();
@@ -479,8 +516,12 @@ export class QrCameraScanner {
             return region(video);
         }
         if (region && typeof region.getBoundingClientRect === 'function') {
-            const fit = /** @type {import('./region.js').ObjectFit} */ (getComputedStyle(video).objectFit);
-            const mapped = frameRegion(picture, video.getBoundingClientRect(), region.getBoundingClientRect(), this._mirrored(), fit);
+            const style = getComputedStyle(video);
+            const fit = /** @type {import('./region.js').ObjectFit} */ (style.objectFit);
+            const mirrored = this._mirrored();
+            const layout = { width: video.offsetWidth, height: video.offsetHeight };
+            const shown = contentBox(video.getBoundingClientRect(), style, layout, mirrored);
+            const mapped = frameRegion(picture, shown, region.getBoundingClientRect(), mirrored, fit);
             if (mapped) return mapped;
         }
         const share = this._options.centerRegionShare;
@@ -525,10 +566,15 @@ export class QrCameraScanner {
 
     /**
      * The next read of the last reported code is reported again, even while
-     * it stays in view (repeatQuietMs), e.g. when handling it failed.
+     * it stays in view (repeatQuietMs), e.g. when handling it failed. Inside
+     * onDecode, the last code is the one being handled.
      */
     forgetLastCode() {
-        this._repeat.forget();
+        if (this._delivering) {
+            this._forgetDelivered = true; // not remembered yet: _deliver() leaves it out
+        } else {
+            this._repeat.forget();
+        }
     }
 
     /**
@@ -592,13 +638,13 @@ export class QrCameraScanner {
         }
 
         this._stream = stream;
+        this._streamCamera = choice;
         const track = this.track;
         if (track && typeof track.addEventListener === 'function') {
             track.addEventListener('ended', this._onTrackEnded);
         }
         this._facingMode = facingModeOf(track, choice);
-        this._video.style.transform = this._mirrored() ? 'scaleX(-1)' : '';
-        this._video.srcObject = stream;
+        this._showStream();
         try {
             await this._video.play();
         } catch (error) {
@@ -608,20 +654,48 @@ export class QrCameraScanner {
         }
         if (this._stream === stream) {
             this._startSlowWatch();
-            await this.applySettings();
+            if (!(await this.applySettings()) && this._stream === stream) {
+                const wanted = this._torch;
+                this._torch = !!settingsOf(this.track).torch; // refused: what the light really does
+                // One refused setting takes the others with it: without the torch the rest may pass.
+                if (wanted && !this._torch) await this.applySettings();
+            }
         }
     }
 
-    /** Stops the camera and empties the video. */
+    /** Puts the open camera on the video, mirrored if it is a front camera. */
+    _showStream() {
+        this._video.style.transform = this._mirrored() ? 'scaleX(-1)' : '';
+        if (this._video.srcObject !== this._stream) this._video.srcObject = this._stream;
+    }
+
+    /**
+     * Makes the video show and play the open camera, if it does not: another
+     * scanner on it was used meanwhile, or the browser paused it. Runs inside
+     * `_exclusive()`; play() on an empty video would never settle.
+     */
+    async _replay() {
+        const stream = this._stream;
+        this._showStream();
+        if (!this._video.paused) return;
+        try {
+            await this._video.play();
+        } catch (error) {
+            if (this._stream === stream) throw error; // else released meanwhile (stopped, hidden)
+        }
+    }
+
+    /** Stops the camera and empties the video, unless another scanner shows its camera there now. */
     _releaseStream() {
         this._stopSlowWatch();
         const track = this.track;
         if (track && typeof track.removeEventListener === 'function') {
             track.removeEventListener('ended', this._onTrackEnded);
         }
-        stopStream(this._stream);
+        const stream = this._stream;
+        stopStream(stream);
         this._stream = null;
-        if (this._video.srcObject) {
+        if (stream && this._video.srcObject === stream) {
             this._video.srcObject = null;
         }
     }
@@ -683,7 +757,8 @@ export class QrCameraScanner {
             });
             this._scheduleRead();
         } catch (error) {
-            this._report(error);
+            // Stopped or hidden again meanwhile: nobody is waiting for this camera.
+            if (this._active && !this._suspended) this._report(error);
         }
     }
 
@@ -741,34 +816,37 @@ export class QrCameraScanner {
         }
 
         this._reading = true;
-        let decoderFailed = false;
         try {
-            decoderFailed = await this._readFrame();
+            await this._readFrame();
         } catch (error) {
             this._report(error); // a bug, not an expected failure: report it and keep reading
         } finally {
             this._reading = false;
         }
-
-        if (decoderFailed) {
-            this.stop(); // nothing can be read: do not keep the camera on
-            return;
-        }
         this._scheduleRead();
     }
 
     /**
-     * Reads one frame and delivers what it finds.
-     *
-     * @returns {Promise<boolean>} true when the decoder failed for good
+     * The decoder failed for good, so nothing can be read: the camera goes
+     * off and onError is told, once. In that order, so that an app may call
+     * start() from onError. Called wherever the failure shows first.
      */
+    _handleDecoderFailure() {
+        const error = this._decoder.error;
+        if (error === null || !this._active || this._destroyed) return;
+        this.stop();
+        this._report(error);
+    }
+
+    /** Reads one frame and delivers what it finds. */
     async _readFrame() {
-        const region = this._video.readyState >= HAVE_CURRENT_DATA ? this._safeScanRegion() : null;
-        if (!region || !region.width || !region.height) return false;
+        if (this._video.readyState < HAVE_CURRENT_DATA) return;
+        const startedAt = performance.now();
+        this._lastReadAt = startedAt; // before the region: one that is null or throws counts as a read too
+        const region = this._safeScanRegion();
+        if (!region || !region.width || !region.height) return;
 
         const generation = this._generation;
-        const startedAt = performance.now();
-        this._lastReadAt = startedAt;
         const measure = (typeof this._options.onDarkChange === 'function' || this._stats !== null)
             && startedAt - this._lastMeasureAt >= this._options.darkCheckIntervalMs;
         if (measure) this._lastMeasureAt = startedAt;
@@ -782,10 +860,8 @@ export class QrCameraScanner {
         } catch (error) {
             failed = true;
             if (this._decoder.error !== null) {
-                // The decoder is gone for good: say so even if this read was
-                // already cancelled, since reading stops right after.
-                if (!this._destroyed) this._report(this._decoder.error);
-                return !this._destroyed;
+                this._handleDecoderFailure(); // also when this read was cancelled (paused)
+                return;
             }
             if (!this._destroyed && generation === this._generation) {
                 this._report(error);
@@ -795,7 +871,7 @@ export class QrCameraScanner {
         if (this._stats) {
             this._stats.record(performance.now() - startedAt, { found: !!(reply && reply.results.length), failed, luma: reply && reply.luma });
         }
-        if (generation !== this._generation) return false; // stopped, paused or restarted meanwhile
+        if (generation !== this._generation) return; // stopped, paused or restarted meanwhile
 
         if (reply && reply.luma !== null) {
             this._setDark(this._dark.update(reply.luma, performance.now()));
@@ -803,7 +879,6 @@ export class QrCameraScanner {
         if (reply && reply.results.length) {
             this._deliver(reply.results[0], region); // one code per read; scanImage() returns them all
         }
-        return false;
     }
 
     /**
@@ -817,6 +892,8 @@ export class QrCameraScanner {
             cornerPoints: result.cornerPoints.map(({ x, y }) => ({ x: x + region.x, y: y + region.y })),
         };
         let accepted = true;
+        this._delivering = true;
+        this._forgetDelivered = false;
         try {
             const returned = this._onDecode(translated);
             accepted = returned !== false;
@@ -826,7 +903,8 @@ export class QrCameraScanner {
         } catch (error) {
             this._report(error);
         }
-        this._repeat.settle(result.data, accepted);
+        this._delivering = false;
+        this._repeat.settle(result.data, accepted && !this._forgetDelivered);
     }
 
     // --- internals: camera speed -------------------------------------------

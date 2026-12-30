@@ -526,3 +526,138 @@ test('ImageScanner: a picture that is only ready after close() is let go', async
         delete globalThis.ImageBitmap;
     }
 });
+
+test('ImageScanner: a canvas is copied when scan() is called, not when its turn comes', async () => {
+    globalThis.HTMLCanvasElement = FakeBitmap;
+    const seen = [];
+    globalThis.createImageBitmap = async (source) => {
+        seen.push(source.drawing);
+        return new FakeBitmap(source.width, source.height);
+    };
+    try {
+        const images = new ImageScanner({ workerFactory: workerFactory() });
+        const canvas = new FakeBitmap(10, 10);
+        canvas.drawing = 'page 1';
+        const first = images.scan(canvas);
+        canvas.drawing = 'page 2';
+        const second = images.scan(canvas);
+        canvas.drawing = 'page 3';
+        await Promise.all([first, second]);
+        assert.deepEqual(seen, ['page 1', 'page 2']);
+        images.close();
+    } finally {
+        delete globalThis.HTMLCanvasElement;
+    }
+});
+
+test('ImageScanner: copies waiting for their turn are let go by close()', async () => {
+    globalThis.HTMLCanvasElement = FakeBitmap;
+    try {
+        const images = new ImageScanner({ workerFactory: workerFactory({ silent: true }) });
+        const scans = [1, 2, 3].map(() => images.scan(new FakeBitmap(10, 10)));
+        await new Promise((r) => setTimeout(r, 10));
+        assert.equal(env.copies.length, 3);
+        images.close();
+        for (const scan of scans) await assert.rejects(scan, /closed/);
+        await new Promise((r) => setTimeout(r, 0));
+        // The first went to the worker, which was stopped.
+        assert.deepEqual(env.copies.slice(1).map(({ copy }) => copy.closed), [true, true]);
+    } finally {
+        delete globalThis.HTMLCanvasElement;
+    }
+});
+
+test('ImageScanner: a waiting canvas that cannot be copied rejects its own scan only', async () => {
+    globalThis.HTMLCanvasElement = FakeBitmap;
+    const real = globalThis.createImageBitmap;
+    const unhandled = [];
+    const onUnhandled = (error) => unhandled.push(error);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+        let release;
+        const slow = workerFactory();
+        const images = new ImageScanner({
+            workerFactory: () => {
+                const worker = slow();
+                const post = worker.postMessage;
+                worker.postMessage = function (message) { // the first answer waits, so the bad copy fails long before its turn
+                    if (release) post.call(this, message); else release = () => post.call(this, message);
+                };
+                return worker;
+            },
+        });
+        const good = images.scan(new FakeBitmap(10, 10));
+        globalThis.createImageBitmap = async () => { throw new DOMException('empty canvas', 'InvalidStateError'); };
+        const bad = images.scan(new FakeBitmap(10, 10));
+        globalThis.createImageBitmap = real;
+        const next = images.scan(new FakeBitmap(10, 10));
+        await new Promise((r) => setTimeout(r, 10));
+        assert.deepEqual(unhandled, [], 'its scan() reports it, when its turn comes');
+        release();
+        assert.deepEqual(await good, []);
+        await assert.rejects(bad, /empty canvas/);
+        assert.deepEqual(await next, []);
+        images.close();
+    } finally {
+        process.off('unhandledRejection', onUnhandled);
+        delete globalThis.HTMLCanvasElement;
+    }
+});
+
+test('still pictures are read again on white where transparent', async () => {
+    await scanImage(new FakeBitmap(10, 10), { workerFactory: workerFactory() });
+    assert.equal(env.workers[0].received[1].transparent, true);
+});
+
+test('a JPEG has nothing transparent: it is not looked at a second time', async () => {
+    bitmapsFromBlob({ width: 100, height: 100 });
+    for (const [type, again] of [['image/jpeg', false], ['image/png', true], ['', true]]) {
+        env.workers = [];
+        await scanImage(new Blob(['x'], { type }), { workerFactory: workerFactory() });
+        assert.equal(env.workers[0].received[1].transparent, again, type || 'no type');
+    }
+});
+
+test('a file only an <img> can open (SVG) is read through it, scaled; its address is let go afterwards', async () => {
+    globalThis.Image = fakeImage({ width: 4000, height: 2000 });
+    const revokeObjectURL = URL.revokeObjectURL;
+    let revoked = 0;
+    URL.revokeObjectURL = (url) => {
+        revoked++;
+        revokeObjectURL.call(URL, url);
+    };
+    globalThis.createImageBitmap = async (source, options) => {
+        if (source instanceof Blob) throw new DOMException('The source image could not be decoded.', 'InvalidStateError');
+        assert.equal(revoked, 0, 'the <img> still needs its file');
+        const copy = new FakeBitmap(...resized(source.naturalWidth, source.naturalHeight, options));
+        env.copies.push({ from: source, copy });
+        return copy;
+    };
+    try {
+        const results = await scanImage(new Blob(['<svg/>'], { type: 'image/svg+xml' }), { workerFactory: workerFactory({ results: [code('svg', [{ x: 10, y: 10 }])] }) });
+        assert.deepEqual([env.copies[0].copy.width, env.copies[0].copy.height], [2048, 1024]);
+        assert.deepEqual(results[0].cornerPoints, [{ x: 10 * (4000 / 2048), y: 10 * (2000 / 1024) }]);
+        assert.equal(revoked, 1);
+        globalThis.Image = fakeImage({ fails: true });
+        await assert.rejects(scanImage(new Blob(['junk']), { workerFactory: workerFactory() }), (error) => error.name === 'InvalidStateError');
+        assert.equal(revoked, 2);
+    } finally {
+        delete globalThis.Image;
+        URL.revokeObjectURL = revokeObjectURL;
+    }
+});
+
+test('a video frame: opened straight at the smaller size, by the size it is shown at', async () => {
+    globalThis.VideoFrame = class extends FakeBitmap {
+        displayWidth = 4000;
+
+        displayHeight = 2000;
+    };
+    try {
+        await scanImage(new globalThis.VideoFrame(4000, 2000), { workerFactory: workerFactory() });
+        assert.equal(env.copies.length, 1);
+        assert.deepEqual([env.copies[0].copy.width, env.copies[0].copy.height], [2048, 1024]);
+    } finally {
+        delete globalThis.VideoFrame;
+    }
+});

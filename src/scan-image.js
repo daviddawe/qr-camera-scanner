@@ -12,12 +12,14 @@
  */
 import { DecoderClient } from './decoder-client.js';
 import { resolveScanImageOptions, SCAN_IMAGE_DEFAULTS } from './defaults.js';
-import { createDefaultWorker, DEFAULT_WASM_URL } from './worker-source.js';
+import { createDefaultWorker, defaultWasmUrl } from './worker-source.js';
 
 /**
  * @typedef {import('./decoder-client.js').DecodedCode} ScanResult
  * @typedef {Blob | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | ImageBitmap | ImageData | SVGImageElement | VideoFrame} ScanImageSource
  * @typedef {{ width: number, height: number }} Size
+ * @typedef {{ bitmap: ImageBitmap, scaleX: number, scaleY: number }} OpenedPicture
+ *   scaleX/Y: picture pixels per bitmap pixel, from the sizes actually produced
  */
 
 /** What ImageScanner's close signal resolves to. */
@@ -64,14 +66,13 @@ function loaded(img) {
 }
 
 /**
- * The picture's size, when it is known without unpacking its pixels:
- * decoded pictures know it, and a file's is read through an <img>, which
- * learns it from the file's header. Null when it cannot be known cheaply.
+ * The size of a picture that is already decoded pixels, else null. These are
+ * also the pictures an app may draw over or close right after asking for a scan.
  *
  * @param {ScanImageSource} image
- * @returns {Promise<Size | null>}
+ * @returns {Size | null}
  */
-async function cheapSizeOf(image) {
+function pixelSizeOf(image) {
     if (isA(image, 'ImageData') || isA(image, 'ImageBitmap') || isA(image, 'HTMLCanvasElement') || isA(image, 'OffscreenCanvas')) {
         const { width, height } = /** @type {ImageData} */ (image);
         return { width, height };
@@ -80,26 +81,11 @@ async function cheapSizeOf(image) {
         const frame = /** @type {VideoFrame} */ (image);
         return { width: frame.displayWidth, height: frame.displayHeight };
     }
-    if (isA(image, 'HTMLImageElement')) {
-        const img = /** @type {HTMLImageElement} */ (image);
-        await loaded(img);
-        return { width: img.naturalWidth, height: img.naturalHeight };
-    }
-    if (isA(image, 'Blob') && typeof Image === 'function' && typeof URL.createObjectURL === 'function') {
-        const url = URL.createObjectURL(/** @type {Blob} */ (image));
-        try {
-            const img = new Image();
-            img.src = url;
-            await loaded(img);
-            return { width: img.naturalWidth, height: img.naturalHeight };
-        } catch {
-            return null; // not readable as an <img>: createImageBitmap may still manage
-        } finally {
-            URL.revokeObjectURL(url);
-        }
-    }
     return null;
 }
+
+/** @param {HTMLImageElement} img @returns {Size} */
+const naturalSize = (img) => ({ width: img.naturalWidth, height: img.naturalHeight });
 
 /**
  * A bitmap of the picture whose longest side (per `size`) is at most
@@ -171,23 +157,69 @@ async function withinMaxSide(bitmap, maxSide) {
 
 /**
  * The picture as an ImageBitmap of our own (the caller's stays theirs),
- * its longest side at most `maxSide`. When the size is known up front, the
- * browser is asked to open the picture straight at the smaller size;
- * otherwise it is opened in full, then scaled. Corner points are later
- * mapped onto the picture as the browser opened it: with a photo's stored
- * rotation (EXIF) applied or not, which browsers differ on.
+ * its longest side at most `maxSide`.
+ *
+ * Decoded pixels (a canvas, a bitmap) are copied before this returns its
+ * promise, so what the app does with them next does not matter.
  *
  * @param {ScanImageSource} image
  * @param {number} maxSide
- * @returns {Promise<{ bitmap: ImageBitmap, scaleX: number, scaleY: number }>}
- *   scaleX/Y: picture pixels per bitmap pixel, from the sizes actually produced
+ * @returns {Promise<OpenedPicture>}
  */
 async function toBitmap(image, maxSide) {
     if (typeof globalThis.createImageBitmap !== 'function') {
         throw new Error('qr-camera-scanner: this browser cannot read pictures (no createImageBitmap)');
     }
-    const source = /** @type {ImageBitmapSource} */ (image);
-    const known = await cheapSizeOf(image);
+    if (isA(image, 'Blob') && typeof Image === 'function' && typeof URL.createObjectURL === 'function') {
+        return openFile(/** @type {Blob} */ (image), maxSide);
+    }
+    if (isA(image, 'HTMLImageElement')) {
+        const img = /** @type {HTMLImageElement} */ (image);
+        await loaded(img);
+        return openPicture(img, naturalSize(img), maxSide);
+    }
+    return openPicture(/** @type {ImageBitmapSource} */ (image), pixelSizeOf(image), maxSide);
+}
+
+/**
+ * Opens a file. An <img> reads its size first, from the file's header, so
+ * that it can be opened straight at the smaller size. Files that only an
+ * <img> can open (SVG) are then taken from there.
+ *
+ * @param {Blob} file
+ * @param {number} maxSide
+ * @returns {Promise<OpenedPicture>}
+ */
+async function openFile(file, maxSide) {
+    const url = URL.createObjectURL(file);
+    try {
+        const img = new Image();
+        img.src = url;
+        const readable = await loaded(img).then(() => true, () => false);
+        try {
+            return await openPicture(file, readable ? naturalSize(img) : null, maxSide);
+        } catch (error) {
+            if (!readable) throw error;
+            return await openPicture(img, naturalSize(img), maxSide);
+        }
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+/**
+ * Opens a picture. When its size is known up front, the browser is asked to
+ * open it straight at the smaller size; otherwise it is opened in full, then
+ * scaled. Corner points are later mapped onto the picture as the browser
+ * opened it: with a photo's stored rotation (EXIF) applied or not, which
+ * browsers differ on.
+ *
+ * @param {ImageBitmapSource} source
+ * @param {Size | null} known
+ * @param {number} maxSide
+ * @returns {Promise<OpenedPicture>}
+ */
+async function openPicture(source, known, maxSide) {
     /** The picture's size as the browser opens it. @type {Size} */
     let size;
     let bitmap;
@@ -206,6 +238,15 @@ async function toBitmap(image, maxSide) {
     }
     bitmap = await withinMaxSide(bitmap, maxSide);
     return { bitmap, scaleX: size.width / bitmap.width, scaleY: size.height / bitmap.height };
+}
+
+/**
+ * Closes a picture nobody will read, as soon as it is there.
+ *
+ * @param {Promise<OpenedPicture>} pending
+ */
+function letGo(pending) {
+    pending.then(({ bitmap }) => bitmap.close(), () => {});
 }
 
 /**
@@ -258,14 +299,17 @@ export class ImageScanner {
         this._options = resolveScanImageOptions(options);
         const { formats, preferNative, wasmUrl, workerFactory } = this._options;
         this._decoder = new DecoderClient(workerFactory || createDefaultWorker, {
-            wasmUrl: wasmUrl || DEFAULT_WASM_URL,
+            wasmUrl: wasmUrl || defaultWasmUrl(),
             preferNative,
             formats,
         });
     }
 
     /**
-     * Every code in the picture.
+     * Every code in the picture. Decoded pixels (a canvas, a bitmap,
+     * ImageData, a video frame) are copied right away, so the app may draw
+     * over or close them; a file or <img> is only opened when its turn
+     * comes, so a long list of photos does not fill the memory.
      *
      * @param {ScanImageSource} image
      * @returns {Promise<ScanResult[]>} [] when none; corner points in the
@@ -273,9 +317,11 @@ export class ImageScanner {
      */
     scan(image) {
         if (this._closed) return Promise.reject(closedError());
+        const copied = pixelSizeOf(image) ? toBitmap(image, this._options.maxSide) : null;
+        if (copied) copied.catch(() => {}); // _scan() hands the error to the caller, in turn
         // After the scan before. close() ends that one (it cuts off a picture
         // still loading and stops the decoder), so a waiting scan never hangs.
-        const run = this._queue.then(() => this._scan(image));
+        const run = this._queue.then(() => this._scan(image, copied));
         this._queue = run.then(() => {}, () => {});
         return run;
     }
@@ -289,12 +335,16 @@ export class ImageScanner {
 
     /**
      * @param {ScanImageSource} image
+     * @param {Promise<OpenedPicture> | null} copied the picture, when it was copied already
      * @returns {Promise<ScanResult[]>}
      */
-    async _scan(image) {
-        if (this._closed) throw closedError();
+    async _scan(image, copied) {
+        if (this._closed) {
+            if (copied) letGo(copied);
+            throw closedError();
+        }
         // Loading the picture has no time limit; close() still ends the wait.
-        const pending = toBitmap(image, this._options.maxSide);
+        const pending = copied || toBitmap(image, this._options.maxSide);
         /** @type {() => void} */
         let end = () => {};
         const closing = new Promise((resolve) => {
@@ -308,7 +358,7 @@ export class ImageScanner {
             this._onClose.delete(end);
         }
         if (loadedOrClosed === CLOSED) {
-            pending.then(({ bitmap }) => bitmap.close(), () => {}); // let go of it if it comes later
+            letGo(pending);
             throw closedError();
         }
         const { bitmap, scaleX, scaleY } = loadedOrClosed;
@@ -320,7 +370,8 @@ export class ImageScanner {
             const info = /** @type {import('./decoder-client.js').DecoderInfo} */ (this._decoder.info);
             const input = info.acceptsBitmap ? bitmap : toImageData(bitmap);
             handedOver = true;
-            const { results } = await this._decoder.decode(input, false, this._options.timeoutMs);
+            const transparent = !(isA(image, 'Blob') && /** @type {Blob} */ (image).type === 'image/jpeg'); // a JPEG cannot be
+            const { results } = await this._decoder.decode(input, false, this._options.timeoutMs, transparent);
             return results.map((result) => ({
                 ...result,
                 cornerPoints: result.cornerPoints.map(({ x, y }) => ({ x: x * scaleX, y: y * scaleY })),

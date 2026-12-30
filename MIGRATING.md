@@ -15,6 +15,12 @@ Returning `false` means "not now, offer this code again later". Write the
 callback with braces, `(result) => { use(result.data); }`, so a helper that
 happens to return `false` does not decline codes by accident.
 
+## From version 0.1 of this package
+
+Since 0.2.0 the whole camera picture is read when there is no `region`; before,
+only a square in the middle was. `centerRegionShare: 2 / 3` reads that square
+again.
+
 ## From qr-scanner (nimiq)
 
 `qr-scanner` 1.4.2 (last release November 2022) has a similar shape, so most
@@ -38,6 +44,11 @@ const scanner = new QrCameraScanner(video, (result) => { use(result.data); }, {
 });
 await scanner.start();
 ```
+
+Without settings, `qr-scanner` reads a square in the middle (two thirds of the
+picture's shorter side) up to 25 times a second. This package reads the whole
+picture up to 10 times a second, so codes near the edge are found too. For the
+old behaviour: `centerRegionShare: 2 / 3` and `maxScansPerSecond: 25`.
 
 | qr-scanner | qr-camera-scanner |
 |---|---|
@@ -126,6 +137,8 @@ scanner.destroy();
 
 ## After switching
 
+- On Vite 7 or older, or Parcel, add the one setting the README names under
+  "Install".
 - Call `destroy()` when the page or component goes away, or the camera stays on.
 - Add `repeatQuietMs: 3000` if the same code should not fire repeatedly.
 - Full reference, framework examples and troubleshooting: [`llms.txt`](llms.txt).

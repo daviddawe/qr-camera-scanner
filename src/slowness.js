@@ -4,7 +4,8 @@
  * example under battery saver) and a page cannot change that, but it can
  * explain it. Fed with the video's running frame count
  * (getVideoPlaybackQuality().totalVideoFrames), not with a frame callback, so
- * it adds no second loop next to the read loop.
+ * it adds no second loop next to the read loop. A count that never leaves 0
+ * is no reading: some browsers (Firefox) do not count camera pictures.
  *
  * @module qr-camera-scanner/slowness
  */
@@ -16,7 +17,7 @@ export class SlowWatch {
     constructor(minFps, forMs) {
         this.minFps = minFps;
         this.forMs = forMs;
-        /** Pictures a second over the last step, or null before the second sample. */
+        /** Pictures a second over the last step, or null while there is nothing to compare. */
         this.fps = null;
         this.slow = false;
         /** @type {number | null} */
@@ -37,9 +38,9 @@ export class SlowWatch {
         const lastAt = this._lastAt;
         this._lastTotal = totalFrames;
         this._lastAt = now;
-        // First sample, a new stream (the count starts over) or no time passed:
-        // nothing to compare yet.
-        if (lastTotal === null || lastAt === null || totalFrames < lastTotal || now <= lastAt) {
+        // First sample, a new stream (the count starts over), no time passed or
+        // nothing counted so far: nothing to compare yet.
+        if (lastTotal === null || lastAt === null || totalFrames < lastTotal || now <= lastAt || totalFrames === 0) {
             return false;
         }
 

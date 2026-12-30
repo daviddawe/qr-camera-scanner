@@ -10,8 +10,11 @@
  * @typedef {{ facingMode: FacingMode } | { deviceId: string }} CameraChoice
  */
 
-/** Track labels that name a front camera when the facing mode is not reported. */
-const FRONT_CAMERA_LABEL = /front|user|face/i;
+/**
+ * Track labels that name a front camera when the facing mode is not
+ * reported. "Face" only at the start of a word: "Surface" is a brand.
+ */
+const FRONT_CAMERA_LABEL = /front|user|\bface/i;
 
 /**
  * 'environment' and 'user' select by facing mode; anything else is a deviceId.
@@ -21,6 +24,17 @@ const FRONT_CAMERA_LABEL = /front|user|face/i;
  */
 export function cameraChoice(camera) {
     return camera === 'environment' || camera === 'user' ? { facingMode: camera } : { deviceId: String(camera) };
+}
+
+/**
+ * Whether two choices ask for the same camera.
+ *
+ * @param {CameraChoice} a
+ * @param {CameraChoice} b
+ * @returns {boolean}
+ */
+export function sameCamera(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**
@@ -135,7 +149,9 @@ export function facingModeOf(track, requested) {
 /**
  * The `advanced` constraint list for everything the scanner sets on a camera:
  * continuous exposure and focus, a point of interest, zoom and torch. One set
- * per setting, so a camera that lacks one still takes the others.
+ * per setting, so a camera that lacks one still takes the others. The zoom is
+ * brought into this camera's range: it may have been set on another camera,
+ * and a browser can refuse the whole list over a value out of range.
  *
  * @param {object} input
  * @param {Record<string, any>} input.capabilities track.getCapabilities()
@@ -161,7 +177,7 @@ export function advancedConstraints({ capabilities, supported, meter, pointOfInt
         }
     }
     if (capabilities.zoom && zoom != null) {
-        advanced.push({ zoom });
+        advanced.push({ zoom: Math.min(Math.max(zoom, capabilities.zoom.min), capabilities.zoom.max) });
     }
     if (torchAvailable) {
         advanced.push({ torch });

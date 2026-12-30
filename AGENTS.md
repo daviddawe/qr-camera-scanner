@@ -238,7 +238,9 @@ because trusted publishing can only be set up for a package that exists.
 `scripts/copy-wasm.mjs`. To update it: bump `barcode-detector` (exact
 version), run `node scripts/copy-wasm.mjs`, check the new version upstream,
 then update `EXPECTED_SHA256`, `EXPECTED_VERSION` and `THIRD_PARTY_LICENSES`
-in the same commit.
+in the same commit. The build compiles other libraries in (see
+`core/CMakeLists.txt` and `zxing.cmake` in ZXing-C++ at the commit it was built
+from, and Emscripten's C library): each needs its notice there too.
 
 ## Security
 

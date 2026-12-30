@@ -80,6 +80,21 @@ export const SCAN_IMAGE_DEFAULTS = Object.freeze({
 });
 
 /**
+ * `options` over `defaults`. A value left undefined gives the default, as
+ * if it was not given (wrappers pass their own optional settings on), and so
+ * does null, unless null is a setting of its own (then it is the default).
+ *
+ * @template {object} T
+ * @param {T} defaults
+ * @param {Partial<T> | null} options
+ * @returns {T}
+ */
+function withDefaults(defaults, options) {
+    const given = Object.entries(options || {}).filter(([, value]) => value != null);
+    return { ...defaults, ...Object.fromEntries(given) };
+}
+
+/**
  * The formats to read: a copy of the given list, or of the default when it
  * is missing or empty.
  *
@@ -127,7 +142,7 @@ function numberIn(value, min, max, fallback) {
  * @returns {typeof DEFAULT_OPTIONS}
  */
 export function resolveOptions(options = {}) {
-    const merged = { ...DEFAULT_OPTIONS, ...options };
+    const merged = withDefaults(DEFAULT_OPTIONS, options);
     const d = DEFAULT_OPTIONS;
 
     return {
@@ -137,7 +152,8 @@ export function resolveOptions(options = {}) {
         width: numberIn(merged.width, 1, 16384, d.width),
         height: numberIn(merged.height, 1, 16384, d.height),
         centerRegionShare: merged.centerRegionShare == null ? null : numberIn(merged.centerRegionShare, 0.05, 1, d.centerRegionShare),
-        repeatQuietMs: numberIn(merged.repeatQuietMs, 0, Number.MAX_SAFE_INTEGER, d.repeatQuietMs),
+        // Infinity: a code is reported once, ever.
+        repeatQuietMs: merged.repeatQuietMs === Infinity ? Infinity : numberIn(merged.repeatQuietMs, 0, Number.MAX_SAFE_INTEGER, d.repeatQuietMs),
         darkThreshold: numberIn(merged.darkThreshold, 0, 255, d.darkThreshold),
         darkForMs: numberIn(merged.darkForMs, 0, Number.MAX_SAFE_INTEGER, d.darkForMs),
         darkCheckIntervalMs: numberIn(merged.darkCheckIntervalMs, 50, Number.MAX_SAFE_INTEGER, d.darkCheckIntervalMs),
@@ -158,7 +174,7 @@ export function resolveOptions(options = {}) {
  * @returns {typeof SCAN_IMAGE_DEFAULTS}
  */
 export function resolveScanImageOptions(options = {}) {
-    const merged = { ...SCAN_IMAGE_DEFAULTS, ...options };
+    const merged = withDefaults(SCAN_IMAGE_DEFAULTS, options);
     const d = SCAN_IMAGE_DEFAULTS;
     return {
         ...merged,

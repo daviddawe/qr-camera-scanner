@@ -5,8 +5,9 @@
 // be set in the environment; otherwise Chrome is looked for in its usual
 // places on Windows, macOS and Linux.
 import { spawn } from 'node:child_process';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect as connectTcp } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,22 +69,48 @@ export async function connect(wsUrl) {
     return { send, on: (fn) => listeners.add(fn), close: () => ws.close() };
 }
 
+/** Whether anything answers on the debugging port. */
+function portInUse() {
+    return new Promise((resolve) => {
+        const socket = connectTcp(CDP_PORT, '127.0.0.1');
+        socket.on('connect', () => { socket.destroy(); resolve(true); });
+        socket.on('error', () => resolve(false));
+    });
+}
+
+/** Ends Chrome and deletes its profile. */
+async function endChrome(chrome, profile) {
+    chrome.kill();
+    await sleep(1000);
+    try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+        console.warn(`Could not delete ${profile}: ${error.message}`);
+    }
+}
+
 /**
- * Starts a headless Chrome with its own temporary profile.
+ * Starts a headless Chrome with its own temporary profile. Refuses when the
+ * debugging port is taken: the bench would drive, and then close, a browser
+ * that is not its own.
  *
  * @param {string} profileName part of the profile folder name
  * @param {string[]} [extraArgs] more command-line switches
- * @returns {Promise<{ chrome: import('node:child_process').ChildProcess, browserWs: string }>}
+ * @returns {Promise<{ chrome: import('node:child_process').ChildProcess, browserWs: string, profile: string }>}
  */
 export async function launchChrome(profileName, extraArgs = []) {
     if (!CHROME) {
         throw new Error('Chrome was not found in its usual places: set CHROME to the path of Chrome or Chromium');
     }
+    if (await portInUse()) {
+        throw new Error(`Port ${CDP_PORT} is in use, maybe by another browser: set CDP_PORT to a free port`);
+    }
+    const profile = mkdtempSync(join(tmpdir(), `qr-bench-profile-${profileName}-`));
     let spawnError = null;
     const chrome = spawn(CHROME, [
         '--headless=new',
         `--remote-debugging-port=${CDP_PORT}`,
-        `--user-data-dir=${join(tmpdir(), `qr-bench-profile-${profileName}`)}`,
+        `--user-data-dir=${profile}`,
         '--no-first-run',
         '--no-default-browser-check',
         '--window-size=800,600',
@@ -94,11 +121,12 @@ export async function launchChrome(profileName, extraArgs = []) {
     for (let i = 0; i < 100 && !spawnError; i++) {
         try {
             const v = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json();
-            return { chrome, browserWs: v.webSocketDebuggerUrl };
+            return { chrome, browserWs: v.webSocketDebuggerUrl, profile };
         } catch {
             await sleep(200);
         }
     }
+    await endChrome(chrome, profile);
     throw new Error(`Chrome did not start (${spawnError ? spawnError.message : 'no answer'}); check CHROME (${CHROME}) and that port ${CDP_PORT} is free (CDP_PORT)`);
 }
 
@@ -113,12 +141,11 @@ export async function closeTab(targetId) {
     await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${targetId}`).catch(() => {});
 }
 
-/** Closes the browser from launchChrome(). */
-export async function closeChrome({ chrome, browserWs }) {
+/** Closes the browser from launchChrome() and deletes its profile. */
+export async function closeChrome({ chrome, browserWs, profile }) {
     try {
         const browser = await connect(browserWs);
         await browser.send('Browser.close');
     } catch { /* already gone */ }
-    chrome.kill();
-    await sleep(1000);
+    await endChrome(chrome, profile);
 }

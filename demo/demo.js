@@ -2,7 +2,7 @@ import QrCameraScanner, { cameraErrorKind } from '../src/index.js';
 
 /** A code held up is reported again only after this long out of view. */
 const REPEAT_QUIET_MS = 3000;
-/** Zoom change per button press. */
+/** Zoom change per button press, in steps of the camera's normal size (see zoomUnit). */
 const ZOOM_STEP = 0.5;
 /** How long the frame flashes on a read, and the vibration on a read. */
 const HIT_FLASH_MS = 400;
@@ -74,7 +74,8 @@ const LOAD_FAILED ='The scanner could not load. Check your connection and try ag
 
 let scanner = null;
 let facing = 'environment';
-let zoom = 1;
+/** The zoom asked for with the buttons, in the camera's own numbers; null: not touched yet. */
+let zoom = null;
 
 function addResult(text) {
     const empty = results.querySelector('.empty');
@@ -97,11 +98,32 @@ function showStatus(text) {
     status.textContent = text || (testLabel && `Test settings: ${testLabel}.`);
 }
 
+/** Back to the button that was used, if the browser dropped the focus because the button was disabled or hidden. */
+function refocus(button) {
+    if (document.activeElement === document.body) button.focus({ preventScroll: true });
+}
+
 /** Camera off, with the reason on the camera area and Start ready to try again. */
 function stopWithError(text) {
     stop();
     errorText.textContent = text;
     errorText.hidden = false;
+    refocus(buttons.start);
+}
+
+/** What counts as 1.0×: phones report zoom as 1 to 8, some webcams as 100 to 500. */
+function zoomUnit(range) {
+    return Math.max(range.min, 1);
+}
+
+/** The zoom now, in the camera's own numbers. */
+function zoomNow(range) {
+    const wanted = zoom ?? scanner.track.getSettings().zoom ?? range.min;
+    return Math.min(Math.max(wanted, range.min), range.max);
+}
+
+function zoomLabel(value, range) {
+    return (value / zoomUnit(range)).toFixed(1) + '×';
 }
 
 function syncControls() {
@@ -114,14 +136,14 @@ function syncControls() {
     const range = running ? scanner.zoomRange() : null;
     buttons.zoomIn.disabled = !range;
     buttons.zoomOut.disabled = !range;
-    $('zoomLevel').textContent = (range ? zoom : 1).toFixed(1) + '×';
+    $('zoomLevel').textContent = range ? zoomLabel(zoomNow(range), range) : '1.0×';
 }
 
 async function start() {
     errorText.hidden = true;
     showStatus('Starting the camera…');
     buttons.start.disabled = true;
-    zoom = 1;
+    zoom = null;
     const current = new QrCameraScanner(video, (result) => { addResult(result.data); }, {
         camera: facing,
         region: frame,
@@ -140,8 +162,12 @@ async function start() {
             if (e && e.name === 'NotReadableError') {
                 stopWithError(CAMERA_GONE); // the camera went away while scanning
             } else if (!current.track) {
-                // The decoder failed for good (the scanner turned the camera off).
-                current.decoderReady().catch(() => stopWithError(LOAD_FAILED));
+                // The camera is off: the decoder failed for good, or the
+                // camera was refused when the page was shown again.
+                const show = (text) => {
+                    if (scanner === current) stopWithError(text);
+                };
+                current.decoderReady().then(() => show(ERRORS[cameraErrorKind(e)]), () => show(LOAD_FAILED));
             }
         },
     });
@@ -153,7 +179,7 @@ async function start() {
         if (TEST.scanOff) current.pause();
         placeholder.hidden = true;
         showStatus('');
-        buttons.stop.focus();
+        buttons.stop.focus({ preventScroll: true }); // keep the camera view on the screen
         current.decoderReady().catch(() => {
             if (scanner === current) stopWithError(LOAD_FAILED);
         });
@@ -172,7 +198,7 @@ function stop() {
     $('dark').hidden = true;
     showStatus('');
     syncControls();
-    if (hadFocus) buttons.start.focus();
+    if (hadFocus) buttons.start.focus({ preventScroll: true });
 }
 
 buttons.start.addEventListener('click', start);
@@ -210,6 +236,7 @@ buttons.switch.addEventListener('click', async () => {
         showStatus('That camera could not be opened, so the previous one is back.');
     }
     syncControls();
+    refocus(buttons.switch);
 });
 buttons.torch.addEventListener('click', async () => {
     try {
@@ -226,13 +253,17 @@ buttons.torch.addEventListener('click', async () => {
         syncControls();
     }
 });
-$('darkTorch').addEventListener('click', () => buttons.torch.click());
+$('darkTorch').addEventListener('click', () => {
+    buttons.torch.focus({ preventScroll: true }); // the hint, with the button just used, goes away
+    buttons.torch.click();
+});
 
-/** Zoom by `step`; the target is updated at once, so quick taps add up. */
-async function zoomBy(step) {
+/** Zoom one step in (1) or out (-1); the target is updated at once, so quick taps add up. */
+async function zoomBy(direction) {
     const range = scanner && scanner.zoomRange();
     if (!range) return;
-    zoom = Math.min(Math.max(zoom + step, range.min), range.max);
+    const step = Math.max(ZOOM_STEP * zoomUnit(range), range.step || 0);
+    zoom = Math.min(Math.max(zoomNow(range) + direction * step, range.min), range.max);
     syncControls();
     const applied = await scanner.setZoom(zoom);
     if (applied === null) {
@@ -241,8 +272,8 @@ async function zoomBy(step) {
         showStatus('');
     }
 }
-buttons.zoomIn.addEventListener('click', () => zoomBy(ZOOM_STEP));
-buttons.zoomOut.addEventListener('click', () => zoomBy(-ZOOM_STEP));
+buttons.zoomIn.addEventListener('click', () => zoomBy(1));
+buttons.zoomOut.addEventListener('click', () => zoomBy(-1));
 video.addEventListener('loadedmetadata', syncControls);
 
 // --- stats ------------------------------------------------------------------
@@ -278,6 +309,7 @@ setInterval(() => {
     const list = $('stats');
     list.replaceChildren();
     const s = scanner && scanner.stats();
+    const range = scanner && scanner.zoomRange();
     if (!s) {
         row(list, 'Camera', 'off');
     } else {
@@ -288,9 +320,9 @@ setInterval(() => {
         row(list, 'Time per scan', `${s.readMs.avg} ms on average, ${s.readMs.max} ms at most${slow ? ' (slow)' : ''}`, slow ? 'bad' : 'good');
         row(list, 'Picture size', `${s.picture.width}×${s.picture.height}${s.frameRate ? `, set to ${s.frameRate} pictures a second` : ''}`);
         row(list, 'Pictures received', s.cameraFps === null ? '-' : `${s.cameraFps} a second${scanner.isSlow ? ' (camera slow)' : ''}`, scanner.isSlow ? 'bad' : undefined);
-        row(list, 'Camera', `${s.facingMode === 'user' ? 'front' : s.facingMode === 'environment' ? 'back' : 'unknown'}${s.torch ? ', flashlight on' : ''}${s.zoom ? `, zoom ${s.zoom}×` : ''}`);
+        row(list, 'Camera', `${s.facingMode === 'user' ? 'front' : s.facingMode === 'environment' ? 'back' : 'unknown'}${s.torch ? ', flashlight on' : ''}${s.zoom && range ? `, zoom ${zoomLabel(zoomNow(range), range)}` : ''}`);
         row(list, 'Brightness', s.luma == null ? '-' : `${Math.round((s.luma / 255) * 100)}%${dark ? ' (too dark)' : ''}`, dark ? 'bad' : undefined);
-        row(list, 'Codes found', String(s.codes));
+        row(list, 'Scans with a code', String(s.codes));
     }
 
     const p = $('page');

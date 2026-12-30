@@ -46,6 +46,11 @@ test('facingModeOf: reported, then label, then requested', () => {
     assert.equal(facingModeOf(track({ settings: { facingMode: 'user' } }), cameraChoice('environment')), 'user');
     assert.equal(facingModeOf(track({ label: 'Front Camera' }), cameraChoice('environment')), 'user');
     assert.equal(facingModeOf(track({ label: 'camera2 0' }), cameraChoice('environment')), 'environment');
+    assert.equal(facingModeOf(track({ label: 'camera2 1, facing front' }), cameraChoice('environment')), 'user');
+    assert.equal(facingModeOf(track({ label: 'FaceTime HD Camera' }), cameraChoice('environment')), 'user');
+    assert.equal(facingModeOf(track({ label: 'cam_front' }), cameraChoice('environment')), 'user');
+    assert.equal(facingModeOf(track({ label: 'InternalFrontCamera' }), cameraChoice('environment')), 'user');
+    assert.equal(facingModeOf(track({ label: 'Surface Camera Rear' }), cameraChoice('environment')), 'environment', 'no "face" in "Surface"');
     assert.equal(facingModeOf(track(), cameraChoice('dev1')), null);
 });
 
@@ -79,4 +84,13 @@ test('advancedConstraints: nothing the camera cannot do', () => {
         torch: true,
     });
     assert.deepEqual(sets, []);
+});
+
+test('advancedConstraints: a zoom outside this camera\'s range is brought into it', () => {
+    const zoomed = (zoom) => advancedConstraints({
+        capabilities: { zoom: { min: 1, max: 4 } }, supported: {}, meter: false, pointOfInterest: null, zoom, torchAvailable: false, torch: false,
+    });
+    assert.deepEqual(zoomed(9), [{ zoom: 4 }]);
+    assert.deepEqual(zoomed(0.5), [{ zoom: 1 }]);
+    assert.deepEqual(zoomed(2), [{ zoom: 2 }]);
 });

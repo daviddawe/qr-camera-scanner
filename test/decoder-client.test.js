@@ -305,3 +305,16 @@ test('the loading notice never shortens a longer time limit, and a no-limit deco
         timers.reset();
     }
 });
+
+test('a worker file that did not load: the error says what to do; a crash keeps its own message', async () => {
+    const failing = (event) => new DecoderClient(() => {
+        const worker = new FakeWorker(() => null);
+        worker.postMessage = () => queueMicrotask(() => worker.onerror(event));
+        return worker;
+    }, CONFIG);
+    // Browsers send an event without a message when the file cannot be loaded.
+    await assert.rejects(failing({ type: 'error' }).ready(), (error) => /did not load/.test(error.message)
+        && error.message.includes("optimizeDeps: { exclude: ['qr-camera-scanner'] }")
+        && error.message.includes('llms.txt'));
+    await assert.rejects(failing({ type: 'error', message: 'Uncaught TypeError: x' }).ready(), { message: 'Uncaught TypeError: x' });
+});

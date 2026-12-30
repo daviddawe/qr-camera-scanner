@@ -6,12 +6,12 @@ This file is for AI assistants (any model) helping a developer use the package, 
 
 ## Requirements (check these first)
 
-- **A bundler** that understands `new Worker(new URL('./file.js', import.meta.url))` and `new URL('./file.wasm', import.meta.url)`: Vite, webpack 5, Parcel, Rollup with the usual plugins. It does not work as a plain `<script>` tag or from a CDN import.
+- **A bundler** that understands `new Worker(new URL('./file.js', import.meta.url))` and `new URL('./file.wasm', import.meta.url)`: Vite, webpack 5, or Parcel. Parcel needs `"@parcel/resolver-default": { "packageExports": true }` in the app's `package.json`, or its build fails on `barcode-detector/ponyfill`. esbuild does not bundle the two files: build the worker yourself and pass `workerFactory` and `wasmUrl`. Plain Rollup needs plugins for both files (no combination is tested). It does not work as a plain `<script>` tag or from a CDN import.
 - **HTTPS or localhost.** Browsers only allow the camera in a secure context. On plain HTTP over a network address, `start()` rejects and `cameraErrorKind(error)` returns `'insecure'`.
 - **Content Security Policy**, if the site has one: `worker-src 'self'`, `script-src 'wasm-unsafe-eval'`, and `connect-src` must allow `'self'` (the worker fetches the `.wasm` file from your site). Browsers older than Chrome 97, Firefox 102 or Safari 16 do not know `'wasm-unsafe-eval'` and need `'unsafe-eval'` instead. For `scanImage` of files, also `img-src blob:`: it lets the picture's size be read first, so it can be opened at the smaller size; without it scanning still works, but a big photo is opened at full size first and the browser reports a CSP violation.
-- **Browsers:** made for recent Chrome, Edge, Safari 15+ and Firefox 114+ (module workers are required). Tested so far in Chrome on Android and on desktop; Safari and Firefox are not tested yet. `scanImage` / `ImageScanner` are tested only in desktop Chrome, on generated pictures and a few real phone photos.
-- **Vite dev server:** works without configuration (tested with Vite 8). If a dev server cannot find the worker or the `.wasm` file, add `optimizeDeps: { exclude: ['qr-camera-scanner'] }` to the Vite config.
-- **Server rendering (Next.js, Nuxt, SvelteKit, ...):** importing the package on the server is safe (it touches no browser API when imported). Create the scanner only in the browser: inside `useEffect` (React, in a `'use client'` component), `onMounted` (Vue), `onMount` (Svelte). Bundling through Next.js (webpack or Turbopack) has not been tested yet; Turbopack in particular may need checking.
+- **Browsers:** made for recent Chrome, Edge, Safari 15+ and Firefox 114+ (module workers are required). Tested so far in Chrome on Android and on desktop, and in desktop Firefox with a simulated camera only; Safari is not tested yet. `scanImage` / `ImageScanner` are tested in desktop Chrome, on generated pictures and a few real phone photos, and in desktop Firefox on a few generated pictures. Safari before 16.4 cannot hand frames over without a copy: there each read copies the scan area on the page first (decoding still runs in the worker), so keep the area or the picture size small.
+- **Vite dev server:** Vite 8 works without configuration. **Vite 7 and older need `optimizeDeps: { exclude: ['qr-camera-scanner'] }` in the Vite config**; without it the worker is not found, so the camera turns off again right after `start()` and only `onError` and `decoderReady()` tell, with an error that names this setting (tested with Vite 5, 6 and 7). Production builds do not need it.
+- **Server rendering (Next.js, Nuxt, SvelteKit, ...):** importing the package on the server is safe (it touches no browser API when imported). Create the scanner only in the browser: inside `useEffect` (React, in a `'use client'` component), `onMounted` (Vue), `onMount` (Svelte). Tested with builds of Next.js 16, with Turbopack and with webpack, in desktop Chrome with a simulated camera; no Next.js configuration was needed for the scanner.
 
 ## Install
 
@@ -20,6 +20,8 @@ npm install qr-camera-scanner
 ```
 
 ## Minimal example (plain JavaScript)
+
+It uses `await` outside a function. Vite 6 and older refuse to build that by default: put the code in an `async` function there.
 
 ```html
 <div style="position: relative; width: 360px; height: 480px">
@@ -58,7 +60,8 @@ try {
   }[cameraErrorKind(error)];
 }
 
-scanner.decoderReady().catch(() => {
+scanner.decoderReady().catch((error) => {
+  console.error(error); // says what to do, e.g. a build tool setting
   message.textContent = 'The scanner could not load. Check your connection and reload.';
 });
 ```
@@ -66,14 +69,14 @@ scanner.decoderReady().catch(() => {
 ## Rules for code you write with this package
 
 1. **One scanner per `<video>` element, and always `destroy()` it** when the page, component or dialog goes away. A scanner that is not destroyed keeps the camera on. (`stop()` turns the camera off but keeps the scanner ready for `start()`; `destroy()` also frees its background worker.)
-2. **Do not set `srcObject`, call `play()`, or set `style.transform` on the video yourself.** The scanner manages the stream, playback and front-camera mirroring. It also sets `muted` and `playsinline`.
+2. **Do not set `srcObject`, call `play()`, or set `style.transform` on the video yourself.** The scanner manages the stream, playback and front-camera mirroring. It also sets `muted` and `playsinline`. If your page takes the video out of the document and puts it back later, the browser pauses it: call `start()` again, which plays it.
 3. **Style the video with `object-fit`** (usually `cover`) and put the region element on top of it, positioned over the video. The scanner maps the element's on-screen box to camera pixels using the video's `object-fit`; `object-position` must stay centered (the default).
 4. **What `onDecode` returns matters.** Returning `false` (synchronously) means "not now": the code is offered again on a following read, a fraction of a second later, while it is still in view. Anything else counts as accepted, including a Promise from an `async` function (if that Promise rejects, the error goes to `onError`). So write `(result) => { handle(result.data); }` with braces, not `(result) => handle(result.data)`, unless `handle` is meant to decline codes by returning `false`.
-5. **Use `repeatQuietMs`** (for example 3000) for most apps. With it, a code is reported once when it appears; while it stays in view it stays quiet; once it has been out of view for `repeatQuietMs` it counts as new again. Every recently seen code is remembered, so codes that take turns in front of the camera are each reported once. (One code is read per frame, so with two codes in view at the same time the second may not be read until the first leaves; use `region` to read one at a time.) Without it (the default `0`), a code held in front of the camera is reported on every read (up to 10 times a second). It is not a fixed "once per N seconds" timer; for that, keep your own timestamp and return `false` inside the window.
+5. **Use `repeatQuietMs`** (for example 3000) for most apps. With it, a code is reported once when it appears; while it stays in view it stays quiet; once it has been out of view for `repeatQuietMs` it counts as new again. Every recently seen code is remembered, so codes that take turns in front of the camera are each reported once. `Infinity` reports each code only once for as long as the scanner exists. (One code is read per frame, so with two codes in view at the same time the second may not be read until the first leaves; use `region` to read one at a time.) Without it (the default `0`), a code held in front of the camera is reported on every read (up to 10 times a second). It is not a fixed "once per N seconds" timer; for that, keep your own timestamp and return `false` inside the window.
 6. **Call `QrCameraScanner.listCameras()` after `start()`.** Browsers hide camera names until the camera was allowed; labels may be empty strings, so have a fallback such as "Camera 1". The id of the camera in use is `scanner.track?.getSettings().deviceId`.
 7. **Show the torch and zoom controls only when available:** check `scanner.hasTorch()` and `scanner.zoomRange()` after `start()` and after `setCamera()`, since each camera differs. The video's `loadedmetadata` event fires for every new camera stream, including after the page was hidden and shown again, so it is a good moment to refresh such controls.
-8. **Errors:** `start()` and `setCamera()` reject with the browser's own error. Turn it into a message with `cameraErrorKind(error)`. Problems while running go to the `onError` option: a decoding problem, the camera disappearing (unplugged or taken by another app: a `NotReadableError`, after which `start()` opens it again), or a rejected Promise from `onDecode`. If the decoder cannot load at all, the camera is turned off, `onError` is told once and `decoderReady()` rejects; `start()` tries again.
-9. **Do not poll or restart the scanner** to "refresh" it. It turns the camera off while the page is hidden and back on when shown (`releaseWhenHidden`, on by default; a `start()` called while hidden opens the camera only once the page is shown), and keeps exactly one read loop. A scanner the user stopped with `stop()` stays stopped when the tab comes back. Camera operations (`start`, `setCamera`, `setTorch`) run one after another; one waiting for the user to answer the camera permission prompt makes the others wait too, while `stop()` and `destroy()` work at any moment (a `start()` still waiting then resolves without opening the camera).
+8. **Errors:** `start()` and `setCamera()` reject with the browser's own error. Turn it into a message with `cameraErrorKind(error)`. Problems while running go to the `onError` option: a decoding problem, the camera disappearing (unplugged or taken by another app: a `NotReadableError`, after which `start()` opens it again), or a rejected Promise from `onDecode`. If the decoder cannot load at all, the camera is turned off, `onError` is told once and `decoderReady()` rejects; `start()` tries again, also when called from `onError` (give it a delay or a limit, so a file that is missing is not asked for in a loop).
+9. **Do not poll or restart the scanner** to "refresh" it. It turns the camera off while the page is hidden and back on when shown (`releaseWhenHidden`, on by default; a `start()` called while hidden opens the camera only once the page is shown), and keeps exactly one read loop. A scanner the user stopped with `stop()` stays stopped when the tab comes back. Camera operations (`start`, `setCamera`, `setTorch`) run one after another; one waiting for the user to answer the camera permission prompt makes the others wait too, while `stop()` and `destroy()` work at any moment (a `start()` still waiting then resolves without opening the camera, whatever the user answers).
 10. **Keeping the instance in reactive state is fine** (Vue `ref`/`reactive`, Alpine data, MobX). The scanner works through those proxies.
 11. **`wasmUrl` and `workerFactory` must point to files you serve yourself.** Never build them from user input (for example a URL parameter): code loaded there sees every camera frame.
 12. **Leaving the page:** destroying the scanner in `pagehide` is fine, but a page restored from the browser's back/forward cache then has no scanner; create a new one in `pageshow` when `event.persisted` is true.
@@ -97,7 +100,15 @@ export function Scanner({ onScan }) {
     const scanner = new QrCameraScanner(
       videoRef.current,
       (result) => { onScanRef.current(result.data); },
-      { region: frameRef.current, repeatQuietMs: 3000 },
+      {
+        region: frameRef.current,
+        repeatQuietMs: 3000,
+        // The scanner stopped by itself: its files did not load, or the camera went
+        // away. Problems it carries on after come here too, with the camera still on.
+        onError: (e) => {
+          if (!cancelled && !scanner.track) setError(cameraErrorKind(e)); // 'unknown' when it is not the camera
+        },
+      },
     );
     scanner.start().catch((e) => {
       if (!cancelled) setError(cameraErrorKind(e));
@@ -112,7 +123,7 @@ export function Scanner({ onScan }) {
     <div style={{ position: 'relative', width: 360, height: 480 }}>
       <video ref={videoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       <div ref={frameRef} style={{ position: 'absolute', inset: '25%', border: '3px solid white' }} />
-      {error && <p>Camera problem: {error}</p>}
+      {error && <p>The scanner is off: {error}</p>}
     </div>
   );
 }
@@ -135,6 +146,11 @@ onMounted(async () => {
   scanner = new QrCameraScanner(video.value, (result) => { emit('scan', result.data); }, {
     region: frame.value,
     repeatQuietMs: 3000,
+    // The scanner stopped by itself: its files did not load, or the camera went
+    // away. Problems it carries on after come here too, with the camera still on.
+    onError: (e) => {
+      if (!scanner.track) error.value = cameraErrorKind(e); // 'unknown' when it is not the camera
+    },
   });
   try {
     await scanner.start();
@@ -150,7 +166,7 @@ onBeforeUnmount(() => scanner?.destroy());
   <div style="position: relative; width: 360px; height: 480px">
     <video ref="video" style="width: 100%; height: 100%; object-fit: cover"></video>
     <div ref="frame" style="position: absolute; inset: 25%; border: 3px solid white"></div>
-    <p v-if="error">Camera problem: {{ error }}</p>
+    <p v-if="error">The scanner is off: {{ error }}</p>
   </div>
 </template>
 ```
@@ -183,7 +199,7 @@ select.onchange = () => {
 };
 ```
 
-Remember the chosen camera for next time: pass the saved id straight as the `camera` option (no switch after start). If that camera is gone, `start()` rejects (an `OverconstrainedError` or `NotFoundError`); forget the id and start with the default:
+Remember the chosen camera for next time: pass the saved id straight as the `camera` option (no switch after start). If that camera is gone, `start()` rejects (an `OverconstrainedError` or `NotFoundError`); forget the id. Start with the default camera either way:
 
 ```js
 const saved = localStorage.getItem('cameraId');
@@ -192,7 +208,7 @@ try {
   await scanner.start();
 } catch (error) {
   if (!saved) throw error;
-  localStorage.removeItem('cameraId');
+  if (['unsupported', 'no-camera'].includes(cameraErrorKind(error))) localStorage.removeItem('cameraId');
   scanner.destroy();
   scanner = new QrCameraScanner(video, onScan, { camera: 'environment' });
   await scanner.start();
@@ -262,6 +278,7 @@ Read other barcode types:
 ```js
 new QrCameraScanner(video, onScan, { formats: ['qr_code', 'ean_13', 'ean_8', 'code_128'] });
 // result.format tells which one was read.
+// The included decoder gives a UPC-A code as 13 digits, with a 0 in front.
 ```
 
 Find out why scanning is slow on a device:
@@ -291,6 +308,8 @@ input.addEventListener('change', async () => {
 ```
 
 Pictures with a longest side over 2048 pixels are scaled down before decoding (fast, and enough for any code that is not tiny in the picture). `{ maxSide: 4000 }` sets another limit; `{ maxSide: Infinity }` reads the full picture: allowed, but a very large photo can then take seconds and hundreds of MB, so raise `timeoutMs` too (it limits the decode step; `Infinity`: no limit there, though a worker that must load its WebAssembly mid-scan gets at least 30 s. Starting the decoder has its own 30 s limit, and loading the picture none). Corner points are in the picture's pixels as the browser opened it, also when it was scaled; whether a photo's stored rotation (EXIF) is applied differs between browsers, so for rotated phone photos the points may be on the unrotated picture. For files and `<img>`, canvas, bitmap and ImageData sources the browser is asked to open the picture straight at the smaller size (less memory, where the browser supports it); only when the size cannot be known first is the full picture opened before scaling, and a browser that ignores the size asked for gets the picture drawn smaller on a canvas. An `<img>` is waited for until it loads: one with `loading="lazy"` that is off screen never does (`ImageScanner.close()` ends such a wait). A picture from another site (an `<img>` with a foreign `src`) can only be read if that site allows it (CORS, `crossorigin` on the `<img>`); otherwise `scanImage` rejects (a `DataCloneError` or `SecurityError`, depending on the browser).
+
+A code on a transparent background (a saved PNG, an SVG) is read too: when nothing is found, the picture is read again with white, then with black behind its transparent parts. An SVG file needs a `width` and `height`.
 
 Many pictures in a row (a batch upload, a folder): one `ImageScanner` loads the decoder once instead of once per picture.
 
@@ -330,7 +349,7 @@ import {
 } from 'qr-camera-scanner';
 ```
 
-Extra entry points for setups without worker bundling: `qr-camera-scanner/worker` (the worker module; it imports `barcode-detector`, so it still has to be bundled) and `qr-camera-scanner/zxing_reader.wasm`. Pass them with the `workerFactory` and `wasmUrl` options.
+Extra entry points for setups without worker bundling: `qr-camera-scanner/worker` (the worker module; it imports `barcode-detector`, so it still has to be bundled) and `qr-camera-scanner/zxing_reader.wasm`. Pass them with the `workerFactory` and `wasmUrl` options. A worker file of your own needs only `import 'qr-camera-scanner/worker';`. With Parcel, use the default worker: a worker file of your own breaks its production build (tested with Parcel 2.16).
 
 ### TypeScript
 
@@ -363,10 +382,10 @@ import QrCameraScanner, {
 | Option | Default | Meaning |
 |---|---|---|
 | `camera` | `'environment'` | `'environment'` (back), `'user'` (front), or a deviceId from `listCameras()` |
-| `formats` | `['qr_code']` | barcode formats, as BarcodeDetector names them: `'qr_code'`, `'ean_13'`, `'ean_8'`, `'upc_a'`, `'upc_e'`, `'code_128'`, `'code_39'`, `'code_93'`, `'codabar'`, `'itf'`, `'data_matrix'`, `'aztec'`, `'pdf417'`, ... The browser's detector is used only if it supports all of them. `result.format` uses the same names. |
+| `formats` | `['qr_code']` | barcode formats, as BarcodeDetector names them: `'qr_code'`, `'ean_13'`, `'ean_8'`, `'upc_a'`, `'upc_e'`, `'code_128'`, `'code_39'`, `'code_93'`, `'codabar'`, `'itf'`, `'data_matrix'`, `'aztec'`, `'pdf417'`, ... The browser's detector is used only if it supports all of them. `result.format` uses the same names. With the included decoder (`engine` `'zxing'`), UPC-A comes back as 13 digits with a leading 0, and as `'ean_13'` when that is asked for too; UPC-E comes back expanded to 13 digits. |
 | `region` | `null` | an element drawn over the video (only codes inside it are read), a function `(video) => ({ x, y, width, height })` in camera pixels (returning `null` reads nothing for that frame), or `null` for the whole picture |
 | `centerRegionShare` | `null` | what is read when no region applies: `null` the whole picture; a number (0.05 to 1) a middle square of that share of the picture's shorter side |
-| `repeatQuietMs` | `0` | report the same code again only after it was out of view this long (ms); `0` reports every read |
+| `repeatQuietMs` | `0` | report the same code again only after it was out of view this long (ms); `0` reports every read, `Infinity` reports each code once |
 | `maxScansPerSecond` | `10` | upper limit on reads per second (0.1 to 120) |
 | `width`, `height` | `1280`, `720` | preferred camera picture size |
 | `videoConstraints` | `null` | extra `getUserMedia` video constraints, e.g. `{ frameRate: { ideal: 30 } }` |
@@ -379,22 +398,22 @@ import QrCameraScanner, {
 | `darkThreshold` | `50` | brightness (0 to 255) below which it counts as dark |
 | `darkForMs` | `2000` | how long it must stay dark before `onDarkChange(true)` |
 | `darkCheckIntervalMs` | `1000` | how often brightness is measured |
-| `onSlowChange` | `null` | `(slow: boolean) => {}` when the camera delivers fewer than `slowFps` pictures a second, and when it is back to speed |
+| `onSlowChange` | `null` | `(slow: boolean) => {}` when the camera delivers fewer than `slowFps` pictures a second, and when it is back to speed. Never called in browsers that do not count camera pictures (Firefox) |
 | `slowFps` | `8` | pictures a second below which the camera counts as slow |
 | `slowForMs` | `4000` | how long it must stay slow before `onSlowChange(true)` |
 | `slowCheckIntervalMs` | `1000` | how often the picture rate is sampled (100 to 60000) |
 | `collectStats` | `false` | keep statistics for `stats()` |
 | `statsWindowMs` | `2000` | the time window `stats()` averages over (100 to 60000) |
-| `wasmUrl` | bundled file | where to load `zxing_reader.wasm` from; must be a file you serve, never user input |
+| `wasmUrl` | bundled file | where to load `zxing_reader.wasm` from; must be a file you serve, never user input. A full URL or a path starting with `/`: anything else is looked up next to the worker, not the page |
 | `workerFactory` | bundled worker | `() => Worker`, for custom setups; same rule as `wasmUrl` |
 
-Invalid numbers fall back to the default instead of throwing.
+Invalid numbers, and options passed as `undefined` (or as `null`, where that is not a setting of its own), fall back to the default instead of throwing.
 
 ### Methods
 
 | Method | Returns | Notes |
 |---|---|---|
-| `start()` | `Promise<void>` | opens the camera and starts reading; rejects with the browser's camera error; also retries a decoder that failed to load |
+| `start()` | `Promise<void>` | opens the camera and starts reading; rejects with the browser's camera error; also retries a decoder that failed to load, and plays a video the browser paused |
 | `decoderReady()` | `Promise<{ engine: 'native' \| 'zxing', acceptsBitmap: boolean }>` | rejects if the decoder files cannot load or do not answer within 30 s (offline, CSP, missing file); the camera is then turned off until `start()` is called again. The same happens later if one frame takes more than 10 s to decode (a stuck decoder); `onError` gets a `TimeoutError` |
 | `pause()` / `resume()` | `void` | stop / continue reading; the camera stays on |
 | `stop()` | `void` | camera off; `start()` turns it on again |
@@ -406,15 +425,15 @@ Invalid numbers fall back to the default instead of throwing.
 | `setZoom(value)` | `Promise<number \| null>` | the camera's zoom now, or `null` without zoom or when refused |
 | `scanRegion()` | `{ x, y, width, height } \| null` | the area being read, in camera pixels |
 | `applySettings()` | `Promise<boolean>` | re-applies focus, zoom and torch (done automatically for every new stream) |
-| `stats()` | object or `null` | with `collectStats`: `readsPerSecond`, `readMs: { avg, max }`, `reads`, `codes`, `errors`, `luma`, `engine`, `picture: { width, height }`, `frameRate` (what the camera reports), `cameraFps` (pictures the video really received), `facingMode`, `region`, `torch`, `zoom` |
-| `forgetLastCode()` | `void` | the last code is reported again on its next read |
+| `stats()` | object or `null` | with `collectStats`: `readsPerSecond`, `readMs: { avg, max }`, `reads`, `codes` (reads that found a code, repeats included), `errors`, `luma`, `engine`, `picture: { width, height }`, `frameRate` (what the camera reports), `cameraFps` (pictures the video really received; `null` when unknown, as in Firefox), `facingMode`, `region`, `torch`, `zoom` |
+| `forgetLastCode()` | `void` | the last code is reported again on its next read; inside `onDecode`, the code being handled |
 | `restartQuiet()` | `void` | the `repeatQuietMs` wait starts over now |
 | `QrCameraScanner.listCameras()` | `Promise<Array<{ id, label }>>` | static; call after `start()` |
 | `QrCameraScanner.scanImage(image, options?)` | `Promise<ScanResult[]>` | static, same as the `scanImage` export (below) |
 
 ### `scanImage(image, options?)`
 
-Reads every code in a still picture, in a short-lived worker (the same decoder as the camera, never a CDN), and resolves to `[{ data, format, cornerPoints }, ...]`, `[]` when none. `image`: a `File` or `Blob`, an `<img>` (it waits for it to load), `<canvas>`, `OffscreenCanvas`, `ImageBitmap` (yours is not closed), `ImageData`, `VideoFrame`, an SVG `<image>` (already loaded). Rejects when the picture cannot be read (a picture from another site without CORS: `DataCloneError` or `SecurityError`, by browser), the decoder cannot load, or `timeoutMs` passes (`TimeoutError`).
+Reads every code in a still picture, in a short-lived worker (the same decoder as the camera, never a CDN), and resolves to `[{ data, format, cornerPoints }, ...]`, `[]` when none. `image`: a `File` or `Blob`, an `<img>` (it waits for it to load), `<canvas>`, `OffscreenCanvas`, `ImageBitmap` (yours is not closed), `ImageData`, `VideoFrame`, an SVG `<image>` (already loaded). Rejects when the picture cannot be read (a picture from another site without CORS: `DataCloneError` or `SecurityError`, by browser), the picture is too large for the decoder (possible with a high `maxSide`), the decoder cannot load, or `timeoutMs` passes (`TimeoutError`).
 
 | Option | Default | What it does |
 |---|---|---|
@@ -425,7 +444,7 @@ Reads every code in a still picture, in a short-lived worker (the same decoder a
 
 ### `new ImageScanner(options?)`
 
-The same reading for many pictures: one worker, the decoder loaded once. Options as for `scanImage`. `scan(image)` resolves to the codes in that picture; scans run one at a time in the order asked, so each `timeoutMs` counts only its own picture, and after a failure (a time limit, a decoder that stopped) the next scan starts a fresh worker. `close()` stops the worker; scans running or waiting, and later ones, reject with "ImageScanner: closed" (also one still waiting for its picture to load).
+The same reading for many pictures: one worker, the decoder loaded once. Options as for `scanImage`. `scan(image)` resolves to the codes in that picture; scans run one at a time in the order asked, so each `timeoutMs` counts only its own picture, and after a failure (a time limit, a decoder that stopped) the next scan starts a fresh worker. A canvas, `ImageBitmap`, `ImageData` or `VideoFrame` is copied when `scan()` is called, so it may be drawn over or closed right after (each waiting copy takes memory); a file or `<img>` is opened when its turn comes, so leave an `<img>` unchanged until then. `close()` stops the worker; scans running or waiting, and later ones, reject with "ImageScanner: closed" (also one still waiting for its picture to load).
 
 ### Properties (read-only)
 
@@ -441,7 +460,7 @@ Returns `'permission'` (blocked by the user or browser), `'no-camera'`, `'in-use
 |---|---|
 | `start()` rejects, kind `'insecure'` | page is not HTTPS or localhost; serve it securely (for phone testing, use an HTTPS tunnel or deploy) |
 | `start()` rejects, kind `'permission'` | the camera was blocked; the user must allow it in the browser's site settings, then reload |
-| the camera turns off by itself shortly after starting (at the latest after 30 s), `decoderReady()` rejects | the worker or `.wasm` file did not load: check the CSP (`worker-src 'self'`, `'wasm-unsafe-eval'`), that the build includes the files, or try `optimizeDeps.exclude` on a dev server |
+| the camera turns off by itself shortly after starting (at the latest after 30 s), `decoderReady()` rejects | the worker or `.wasm` file did not load: check the CSP (`worker-src 'self'`, `'wasm-unsafe-eval'`), that the build includes the files, and on a Vite dev server (7 or older) `optimizeDeps.exclude` (see Requirements) |
 | `onError` gets a `NotReadableError` while scanning | the camera was unplugged or taken by another app; call `start()` again (for example from a "Retry" button) |
 | codes outside the drawn box are read, or codes inside are not | the region element is not over the video, the video has no `object-fit`, or `object-position` was changed |
 | the same code fires many times | set `repeatQuietMs` |

@@ -30,6 +30,15 @@ export const DECODE_TIMEOUT_MS = 10_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
+ * The error when the browser could not load the worker file (it gives no
+ * reason of its own). For the developer, who mostly meets it right after
+ * installing, so it names the usual cause and where to find the others.
+ */
+const WORKER_NOT_LOADED = 'The decoder worker did not load. In the dev server of Vite 7 or older, add '
+    + "optimizeDeps: { exclude: ['qr-camera-scanner'] } to the Vite config. "
+    + 'Other causes: see "Troubleshooting" in node_modules/qr-camera-scanner/llms.txt.';
+
+/**
  * @param {string} message
  * @returns {Error}
  */
@@ -110,11 +119,15 @@ export class DecoderClient {
         };
         worker.onerror = (event) => {
             if (!current()) return;
-            // The worker script failed to load or crashed: it will not answer again.
-            this._fail(new Error((event && event.message) || 'Decoder worker failed'));
+            // The worker script crashed (then there is a message) or did not
+            // load: it will not answer again.
+            this._fail(new Error((event && event.message) || WORKER_NOT_LOADED));
         };
 
-        const ready = this._request({ type: 'init', ...this._config }, [], INIT_TIMEOUT_MS).then(
+        // formats is copied: read through a reactive Proxy it is a Proxy
+        // itself, which cannot be sent to a worker.
+        const init = { type: 'init', ...this._config, formats: [...this._config.formats] };
+        const ready = this._request(init, [], INIT_TIMEOUT_MS).then(
             (reply) => {
                 this._info = { engine: reply.engine, acceptsBitmap: !!reply.acceptsBitmap };
                 return this._info;
@@ -138,14 +151,16 @@ export class DecoderClient {
      * @param {boolean} measure also measure the frame's mean brightness
      * @param {number} [timeoutMs] how long the decode may take; longer than a
      *   timer can wait (Infinity included) means no limit
+     * @param {boolean} [transparent] the image may have transparent parts: when
+     *   nothing is found, read again with a background behind them
      * @returns {Promise<DecodeReply>}
      */
-    async decode(image, measure, timeoutMs = DECODE_TIMEOUT_MS) {
+    async decode(image, measure, timeoutMs = DECODE_TIMEOUT_MS, transparent = false) {
         let reply;
         try {
             await this.ready();
             const transfer = 'close' in image ? [image] : [image.data.buffer];
-            reply = await this._request({ type: 'decode', image, measure }, /** @type {Transferable[]} */ (transfer), timeoutMs);
+            reply = await this._request({ type: 'decode', image, measure, transparent }, /** @type {Transferable[]} */ (transfer), timeoutMs);
         } catch (error) {
             if ('close' in image) image.close(); // no-op if it was transferred
             if (error instanceof Error && (error.name === 'TimeoutError' || /** @type {any} */ (error).fatal)) {

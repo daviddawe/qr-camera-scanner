@@ -41,3 +41,12 @@ test('reset forgets everything and reports the change', () => {
     assert.equal(watch.fps, null);
     assert.equal(watch.update(0, 2000), false, 'first sample again');
 });
+
+test('a count still at 0 is no reading: some browsers never count camera pictures', () => {
+    const watch = new SlowWatch(8, 0);
+    for (let t = 0; t <= 5000; t += 1000) assert.equal(watch.update(0, t), false);
+    assert.equal(watch.fps, null);
+    assert.equal(watch.update(5, 6000), true, 'counting after all: 5 a second');
+    assert.equal(watch.update(5, 7000), false, 'a count that stopped moving is slow');
+    assert.equal(watch.fps, 0);
+});

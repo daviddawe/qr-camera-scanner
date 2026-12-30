@@ -10,7 +10,10 @@
  *   → { type: 'init', wasmUrl, preferNative, formats }
  *   ← { engine, acceptsBitmap }
  *
- *   → { type: 'decode', image, measure }          image: ImageBitmap | ImageData
+ *   → { type: 'decode', image, measure, transparent }
+ *                                                  image: ImageBitmap | ImageData; transparent: it
+ *                                                  may have transparent parts, so when nothing is
+ *                                                  found, read again with a background behind them
  *   ← { loading: true }                            optional: switching to ZXing, more time needed
  *   ← { results: [{ data, format, cornerPoints }, ...], luma, engine, acceptsBitmap }
  *                                                  every code found, [] when none
@@ -24,12 +27,15 @@
  */
 import { BarcodeDetector as ZXingDetector, prepareZXingModule } from 'barcode-detector/ponyfill';
 
-/** Side of the thumbnail the brightness is measured on. */
+/** Side of the thumbnail, or of the grid of pixels, the brightness is measured on. */
 const LUMA_SAMPLE_SIDE = 16;
-/** Pixels sampled from ImageData when there is no OffscreenCanvas to scale with. */
-const LUMA_SAMPLE_COUNT = 256;
 /** ITU-R BT.601 luma weights. */
 const LUMA_WEIGHTS = Object.freeze({ r: 0.299, g: 0.587, b: 0.114 });
+/**
+ * Put behind a picture's transparent parts, in this order, when nothing is
+ * found without: white for dark codes, black for light ones.
+ */
+const BACKGROUNDS = Object.freeze([255, 0]);
 /** Errors after which a native detector is given up for ZXing. */
 const NATIVE_DETECTOR_BROKEN = /not implemented|service unavailable/i;
 
@@ -53,12 +59,17 @@ async function useZXing() {
     if (!wasmUrl) {
         throw new Error('qr-camera-scanner: no wasmUrl for the ZXing decoder');
     }
-    await prepareZXingModule({
-        fireImmediately: true,
-        overrides: {
-            locateFile: (path, prefix) => (path.endsWith('.wasm') ? wasmUrl : prefix + path),
-        },
-    });
+    try {
+        await prepareZXingModule({
+            fireImmediately: true,
+            overrides: {
+                locateFile: (path, prefix) => (path.endsWith('.wasm') ? wasmUrl : prefix + path),
+            },
+        });
+    } catch (error) {
+        throw new Error(`The decoder file ${wasmUrl} did not load. See "Troubleshooting" in `
+            + `node_modules/qr-camera-scanner/llms.txt. (${(error && error.message) || error})`);
+    }
     detector = new ZXingDetector({ formats });
     engine = 'zxing';
 }
@@ -103,57 +114,144 @@ async function init(message) {
 }
 
 /**
+ * @param {ImageBitmap | ImageData} image
+ * @returns {image is ImageData}
+ */
+function isImageData(image) {
+    return typeof ImageData === 'function' && image instanceof ImageData;
+}
+
+/**
  * Mean brightness (0-255) of the image, or null if it cannot be read here.
  *
  * @param {ImageBitmap | ImageData} image
  * @returns {number | null}
  */
 function meanLuma(image) {
-    let pixels;
-    let stride = 4;
-    if (typeof ImageData === 'function' && image instanceof ImageData) {
-        pixels = image.data;
-        stride = Math.max(1, Math.floor(pixels.length / 4 / LUMA_SAMPLE_COUNT)) * 4;
+    let sample;
+    if (isImageData(image)) {
+        sample = image; // no OffscreenCanvas to scale it with
     } else if (typeof OffscreenCanvas === 'function') {
         lumaCanvas = lumaCanvas || new OffscreenCanvas(LUMA_SAMPLE_SIDE, LUMA_SAMPLE_SIDE);
         const context = /** @type {OffscreenCanvasRenderingContext2D} */ (lumaCanvas.getContext('2d', { willReadFrequently: true }));
         context.drawImage(image, 0, 0, LUMA_SAMPLE_SIDE, LUMA_SAMPLE_SIDE);
-        pixels = context.getImageData(0, 0, LUMA_SAMPLE_SIDE, LUMA_SAMPLE_SIDE).data;
+        sample = context.getImageData(0, 0, LUMA_SAMPLE_SIDE, LUMA_SAMPLE_SIDE);
     } else {
         return null;
     }
+    const { data, width, height } = sample;
+    if (!width || !height) return null;
     let sum = 0;
-    let count = 0;
-    for (let i = 0; i < pixels.length; i += stride) {
-        sum += LUMA_WEIGHTS.r * pixels[i] + LUMA_WEIGHTS.g * pixels[i + 1] + LUMA_WEIGHTS.b * pixels[i + 2];
-        count++;
+    for (let row = 0; row < LUMA_SAMPLE_SIDE; row++) {
+        const y = Math.floor(((row + 0.5) * height) / LUMA_SAMPLE_SIDE);
+        for (let column = 0; column < LUMA_SAMPLE_SIDE; column++) {
+            const x = Math.floor(((column + 0.5) * width) / LUMA_SAMPLE_SIDE);
+            const i = (y * width + x) * 4;
+            sum += LUMA_WEIGHTS.r * data[i] + LUMA_WEIGHTS.g * data[i + 1] + LUMA_WEIGHTS.b * data[i + 2];
+        }
     }
-    return count ? sum / count : null;
+    return sum / LUMA_SAMPLE_SIDE ** 2;
+}
+
+/**
+ * The image's pixels when some of them are transparent, else null; also null
+ * when they cannot be looked at here (e.g. too large to copy).
+ *
+ * @param {ImageBitmap | ImageData} image
+ * @returns {ImageData | null}
+ */
+function transparentPixels(image) {
+    let picture;
+    if (isImageData(image)) {
+        picture = image;
+    } else if (typeof OffscreenCanvas === 'function') {
+        try {
+            const context = /** @type {OffscreenCanvasRenderingContext2D} */ (
+                new OffscreenCanvas(image.width, image.height).getContext('2d', { willReadFrequently: true }));
+            context.drawImage(image, 0, 0);
+            picture = context.getImageData(0, 0, image.width, image.height);
+        } catch {
+            return null;
+        }
+    } else {
+        return null;
+    }
+    for (let i = 3; i < picture.data.length; i += 4) {
+        if (picture.data[i] !== 255) return picture;
+    }
+    return null;
+}
+
+/**
+ * Writes the pixels `from`, with a grey `shade` behind their transparent
+ * parts, to `to`.
+ *
+ * @param {Uint8ClampedArray} from
+ * @param {Uint8ClampedArray} to
+ * @param {number} shade 0-255
+ */
+function paintOver(from, to, shade) {
+    for (let i = 0; i < from.length; i += 4) {
+        const alpha = from[i + 3] / 255;
+        for (let channel = i; channel < i + 3; channel++) {
+            to[channel] = from[channel] * alpha + shade * (1 - alpha);
+        }
+        to[i + 3] = 255;
+    }
 }
 
 /** An error after which this worker can no longer decode; the page then gives it up. */
 class FatalError extends Error {}
 
 /**
- * @param {ImageBitmap | ImageData} image closed afterwards when it is a bitmap
+ * What the detector finds; a native one that is broken is replaced by ZXing.
+ *
+ * @param {ImageBitmap | ImageData} image
  * @param {number} id the request, for the "loading" notice
+ * @returns {Promise<any[]>}
  */
-async function decode(image, id) {
+async function detect(image, id) {
+    let codes;
     try {
-        let codes;
+        codes = await detector.detect(image);
+    } catch (error) {
+        const message = String((error && error.message) || error);
+        if (engine !== 'native' || !NATIVE_DETECTOR_BROKEN.test(message)) throw error;
+        // Loading ZXing takes longer than one frame may: tell the page.
+        self.postMessage({ id, loading: true });
         try {
-            codes = await detector.detect(image);
-        } catch (error) {
-            const message = String((error && error.message) || error);
-            if (engine !== 'native' || !NATIVE_DETECTOR_BROKEN.test(message)) throw error;
-            // Loading ZXing takes longer than one frame may: tell the page.
-            self.postMessage({ id, loading: true });
-            try {
-                await useZXing();
-            } catch (loadError) {
-                throw new FatalError(String((loadError && loadError.message) || loadError));
+            await useZXing();
+        } catch (loadError) {
+            throw new FatalError(String((loadError && loadError.message) || loadError));
+        }
+        codes = await detector.detect(image);
+    }
+    // ZXing reports a failure of its own (a picture too large for it) as a
+    // code with no text and no format.
+    if (codes.some((code) => code.format === 'unknown' && !code.rawValue)) {
+        throw new Error('The decoder could not read this picture');
+    }
+    return codes;
+}
+
+/**
+ * @param {ImageBitmap | ImageData} image closed afterwards when it is a bitmap
+ * @param {number} id the request
+ * @param {boolean} transparent the image may have transparent parts. Decoders
+ *   ignore transparency and mostly see such parts as black, so a dark code on
+ *   them is lost, and a light one with soft edges (scaled down) can be.
+ */
+async function decode(image, id, transparent) {
+    try {
+        let codes = await detect(image, id);
+        const picture = transparent && !codes.length ? transparentPixels(image) : null;
+        if (picture) {
+            const original = picture.data.slice();
+            for (const shade of BACKGROUNDS) {
+                paintOver(original, picture.data, shade);
+                codes = await detect(picture, id);
+                if (codes.length) break;
             }
-            codes = await detector.detect(image);
         }
         return codes.map((code) => ({
             data: code.rawValue,
@@ -179,7 +277,7 @@ self.onmessage = async ({ data: message }) => {
             if (!image) throw new Error('decode request without an image');
             // Measured first: decoding closes the bitmap.
             const luma = message.measure ? meanLuma(image) : null;
-            const results = await decode(image, message.id);
+            const results = await decode(image, message.id, !!message.transparent);
             self.postMessage({ id: message.id, results, luma, ...state() });
         }
     } catch (error) {

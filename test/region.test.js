@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { centerRegion, frameRegion } from '../src/region.js';
+import { centerRegion, contentBox, frameRegion } from '../src/region.js';
 
 const LANDSCAPE = { width: 1280, height: 720 };
 const PORTRAIT_BOX = { left: 0, top: 0, width: 360, height: 640 };
@@ -60,4 +60,15 @@ test('a frame past the picture edge is clipped', () => {
 test('nothing laid out gives null', () => {
     assert.equal(frameRegion(LANDSCAPE, { left: 0, top: 0, width: 0, height: 0 }, { left: 0, top: 0, width: 10, height: 10 }), null);
     assert.equal(frameRegion({ width: 0, height: 0 }, PORTRAIT_BOX, { left: 0, top: 0, width: 10, height: 10 }), null);
+});
+
+test('contentBox: border and padding on every side are left out', () => {
+    const style = {
+        borderLeftWidth: '1px', borderTopWidth: '2px', borderRightWidth: '3px', borderBottomWidth: '4px',
+        paddingLeft: '10px', paddingTop: '20px', paddingRight: '30px', paddingBottom: '40px',
+    };
+    const box = { left: 100, top: 200, width: 344, height: 266 };
+    const layout = { width: 344, height: 266 };
+    assert.deepEqual(contentBox(box, style, layout, false), { left: 111, top: 222, width: 300, height: 200 });
+    assert.deepEqual(contentBox(box, style, layout, true), { left: 133, top: 222, width: 300, height: 200 });
 });

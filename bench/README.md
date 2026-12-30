@@ -14,7 +14,9 @@ in the same browser, on the same camera pictures. Not part of the npm package.
 | @yudiel/react-qr-scanner | 2.6.0 | README: `<Scanner onScan>` |
 | vue-qrcode-reader | 5.7.3 | README: `<qrcode-stream @detect>` |
 
-Every library runs with the settings its own README shows, nothing tuned.
+The other libraries run with the settings their own README shows, nothing
+tuned. This package runs with its defaults, so without the box its README
+draws: with that box it does not read the `offcenter` code either.
 
 ## How
 
@@ -60,14 +62,39 @@ Every library runs with the settings its own README shows, nothing tuned.
 
 ![The generated pictures](pictures/overview.png)
 
+### Results with the pictures
+
+Numbered left to right, as in the picture. ✅ read · ❌ not read · ⚠️ a wrong
+code. Measured on one desktop computer.
+
+| | this package | qr-scanner | html5-qrcode | @zxing/browser |
+|---|:-:|:-:|:-:|:-:|
+| 1 printed ticket, dim room, tilted | ✅ | ✅ | ❌ | ❌ |
+| 2 … slightly shaky hand | ✅ | ✅ | ❌ | ❌ |
+| 3 … shaky hand | ✅ | ❌ | ❌ | ❌ |
+| 4 … very shaky hand (too blurred for any) | ❌ | ⚠️ | ❌ | ❌ |
+| 5 … out of focus | ✅ | ✅ | ❌ | ❌ |
+| 6 … dark venue | ✅ | ❌ | ❌ | ❌ |
+| 7 … lamp glare over the code | ✅ | ❌ | ❌ | ❌ |
+| 8 … picture turned sideways | ✅ | ✅ | ❌ | ❌ |
+| 9 … picture upside down | ✅ | ✅ | ✅ | ❌ |
+| 10 small code far away | ✅ | ✅ | ✅ | ❌ |
+| 11 phone screen in dark mode | ✅ | ✅ | ❌ | ❌ |
+| 12 damaged code | ✅ | ✅ | ✅ | ✅ |
+| 13 two codes on one sheet | ✅ ✅ | ❌ | ✅ ❌ | ❌ |
+| 14 48-megapixel photo | ✅ | ✅ | ✅ | ✅ |
+| **codes read** | **14 of 15** | 9 of 15 | 5 of 15 | 2 of 15 |
+
+### Running it
+
 First run `npm install` in the repository root (it also puts the ZXing
 `.wasm` file in `src/`, which the pages use), then, in `bench/`:
 
 ```sh
 npm install --ignore-scripts
-npm run videos      # about 750 MB in videos/ (not in git)
+npm run videos      # about 830 MB in videos/ (not in git)
 npm run build
-npm run bench       # about 1.5 hours; --scenes= --libs= --rates= --reps= --duration=
+npm run bench       # about 1.7 hours; --scenes= --libs= --rates= --reps= --duration=
 node summarize.mjs
 npm run pictures    # about 110 MB in pictures/ (only overview.png is in git)
 npm run files       # or: node files.mjs photo1.jpg photo2.png
@@ -80,7 +107,8 @@ elsewhere, and `CDP_PORT` if port 9222 is taken.
 ## Measured
 
 - **Reliability:** whether the code was read at all in 10 s, and any wrong
-  reads (a payload that is not in the scene).
+  reads (a payload that is not in the scene). With two codes in the scene,
+  one is enough to count as read; how many were found is shown next to it.
 - **Speed:** time from starting the scanner to the first correct read.
 - **Cost to the page**, separately for start-up (first 2 s: camera, worker,
   decoder loading) and steady scanning: long tasks (main thread busy over

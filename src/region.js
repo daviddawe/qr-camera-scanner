@@ -52,6 +52,34 @@ function fitScale(picture, videoBox, fit) {
 }
 
 /**
+ * Where a video element shows its picture: its box on screen without border
+ * and padding.
+ *
+ * @param {Box} box the element's getBoundingClientRect()
+ * @param {Record<string, any>} style its computed style
+ * @param {{ width: number, height: number }} layout its offsetWidth and
+ *   offsetHeight: a CSS transform can show it at another size, and its border
+ *   and padding with it
+ * @param {boolean} mirrored flipped by the scanner: its left border and
+ *   padding are on the right of the screen
+ * @returns {Box}
+ */
+export function contentBox(box, style, layout, mirrored) {
+    const edge = (side, shown) => shown * ((parseFloat(style[`border${side}Width`]) || 0) + (parseFloat(style[`padding${side}`]) || 0));
+    const scaleX = layout.width ? box.width / layout.width : 1;
+    const scaleY = layout.height ? box.height / layout.height : 1;
+    const left = edge('Left', scaleX);
+    const right = edge('Right', scaleX);
+    const top = edge('Top', scaleY);
+    return {
+        left: box.left + (mirrored ? right : left),
+        top: box.top + top,
+        width: box.width - left - right,
+        height: box.height - top - edge('Bottom', scaleY),
+    };
+}
+
+/**
  * The camera pixels under `frameBox` (an element drawn over the video). The
  * video's object-fit decides how the picture sits in its box (cover crops the
  * overflow evenly, contain letterboxes, ...); object-position is assumed
@@ -62,7 +90,7 @@ function fitScale(picture, videoBox, fit) {
  * frame lies outside the picture.
  *
  * @param {{ width: number, height: number }} picture camera picture size
- * @param {Box} videoBox the video element on screen
+ * @param {Box} videoBox the video element on screen, without border and padding
  * @param {Box} frameBox the frame on screen
  * @param {boolean} [mirrored]
  * @param {ObjectFit} [fit] the video's CSS object-fit (default cover)

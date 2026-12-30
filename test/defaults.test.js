@@ -55,3 +55,22 @@ test('scanImage options: limits of at least 1, Infinity allowed; the decoder def
     const nonsense = resolveScanImageOptions({ maxSide: 0, timeoutMs: 'soon', formats: [], preferNative: 'no' });
     assert.deepEqual([nonsense.maxSide, nonsense.timeoutMs, nonsense.formats, nonsense.preferNative], [2048, 30_000, ['qr_code'], true]);
 });
+
+test('undefined, and null where null means nothing, give the default', () => {
+    for (const nothing of [undefined, null]) {
+        const given = Object.fromEntries(Object.keys(DEFAULT_OPTIONS).map((name) => [name, nothing]));
+        assert.deepEqual(resolveOptions(given), resolveOptions(), String(nothing));
+        const image = Object.fromEntries(Object.keys(SCAN_IMAGE_DEFAULTS).map((name) => [name, nothing]));
+        assert.deepEqual(resolveScanImageOptions(image), resolveScanImageOptions(), String(nothing));
+    }
+    assert.equal(resolveOptions({ releaseWhenHidden: false }).releaseWhenHidden, false);
+});
+
+test('repeatQuietMs: Infinity is kept (a code is reported once, ever)', () => {
+    assert.equal(resolveOptions({ repeatQuietMs: Infinity }).repeatQuietMs, Infinity);
+});
+
+test('null instead of an options object gives the defaults', () => {
+    assert.deepEqual(resolveOptions(null), resolveOptions());
+    assert.deepEqual(resolveScanImageOptions(null), resolveScanImageOptions());
+});

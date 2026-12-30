@@ -2,6 +2,7 @@
 // in (deep) Proxies. Every public member must work through one.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import { ImageScanner } from '../src/scan-image.js';
 import { QrCameraScanner } from '../src/scanner.js';
 
 let listeners;
@@ -31,9 +32,15 @@ function fakeVideo() {
     };
 }
 
+/** A real worker gets a clone of each message; a Proxy in it cannot be cloned. */
+function clone(message) {
+    structuredClone({ ...message, image: null }); // the image is transferred, not cloned
+}
+
 function fakeWorkerFactory() {
     return () => ({
         postMessage(message) {
+            clone(message);
             queueMicrotask(() => this.onmessage({ data: { id: message.id, engine: 'zxing', acceptsBitmap: true } }));
         },
         terminate() {},
@@ -105,7 +112,7 @@ test('the camera, the read loop and delivery also work through a reactive Proxy'
                     removeEventListener() {},
                 };
                 tracks.push(track);
-                return { getTracks: () => [track], getVideoTracks: () => [track] };
+                return { getTracks: () => [track], getVideoTracks: () => [track], [Symbol.toStringTag]: 'MediaStream' };
             },
         },
     });
@@ -120,6 +127,7 @@ test('the camera, the read loop and delivery also work through a reactive Proxy'
     const delivered = [];
     const workerFactory = () => ({
         postMessage(message) {
+            clone(message);
             queueMicrotask(() => this.onmessage({
                 data: message.type === 'init'
                     ? { id: message.id, engine: 'zxing', acceptsBitmap: true }
@@ -140,6 +148,16 @@ test('the camera, the read loop and delivery also work through a reactive Proxy'
     assert.equal(tracks[0].stopped, true);
     scanner.destroy();
     assert.equal(tracks[1].stopped, true);
+});
+
+test('ImageScanner also works through a reactive Proxy', async (t) => {
+    globalThis.createImageBitmap = async () => ({ width: 10, height: 10, close() {} });
+    t.after(() => {
+        delete globalThis.createImageBitmap;
+    });
+    const images = reactive(new ImageScanner({ workerFactory: fakeWorkerFactory() }));
+    assert.deepEqual(await images.scan({}), []);
+    images.close();
 });
 
 test('constructor arguments are checked', () => {
